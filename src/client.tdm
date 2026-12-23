@@ -1,0 +1,301 @@
+// The client: what a program actually calls.
+//
+// A `Client` owns one `Connection` and turns arguments into commands and
+// replies into values. It is the shape `sql`'s `Connection` has — `connect`,
+// `close`, `isClosed`, `driver`, a typed error carrying the driver's code —
+// with one difference: every call is awaited, because a network round trip is
+// asynchronous even when it looks like a function call.
+//
+//     const client = await connect();
+//     await client.set("greeting", "hello", { ex: 60 });
+//     println(await client.get("greeting"));
+//     client.close();
+
+import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
+import { Reply } from "./resp.tdm";
+import { utf8Decode } from "./values.tdm";
+
+type Value = string | number[];
+import {
+  asString,
+  asBytes,
+  asNumber,
+  asBoolean,
+  asArray,
+  asStrings,
+  asNumbers,
+  untyped } from "./reply.tdm";
+
+export interface SetOptions {
+  ex?: number;
+  px?: number;
+  exat?: number;
+  pxat?: number;
+  nx?: boolean;
+  xx?: boolean;
+  keepttl?: boolean;
+}
+
+export interface ExpireOptions {
+  nx?: boolean;
+  xx?: boolean;
+  gt?: boolean;
+  lt?: boolean;
+}
+
+export class Client {
+  conn: Connection;
+
+  constructor(conn: Connection) {
+    this.conn = conn;
+  }
+
+  static async open(options: ConnectOptions = {}): Client {
+    const conn = await connectConnection(options);
+    return new Client(conn);
+  }
+
+  driver(): string {
+    return "redis";
+  }
+
+  close(): void {
+    this.conn.close();
+  }
+
+  isClosed(): boolean {
+    return this.conn.isClosed();
+  }
+
+  // The escape hatch: any command the typed doors do not cover.
+  async call(args: any[]): Reply {
+    return await this.conn.call(args as Value[]);
+  }
+
+  // `await client.cmd("INCRBY", "hits", "3")` — the same call, written the way
+  // it reads in the Redis docs.
+  async cmd(...args: any[]): Reply {
+    return await this.conn.call(args as Value[]);
+  }
+
+  // The same batch, written once and read once.
+  async pipeline(commands: any[][]): Reply[] {
+    return await this.conn.pipeline(commands as Value[][]);
+  }
+
+  // ---- server -------------------------------------------------------------
+
+  async ping(): string {
+    const r = await this.call(["PING"]);
+    const s = asString(r, "PING");
+    return s === null ? "" : s;
+  }
+
+  async echo(message: Value): string {
+    const r = await this.call(["ECHO", message]);
+    const s = asString(r, "ECHO");
+    return s === null ? "" : s;
+  }
+
+  // ---- strings ------------------------------------------------------------
+
+  async get(key: string): string | null {
+    const r = await this.call(["GET", key]);
+    return asString(r, "GET");
+  }
+
+  // The same value as bytes, for a payload that is not text.
+  async getBytes(key: string): number[] | null {
+    const r = await this.call(["GET", key]);
+    return asBytes(r, "GET");
+  }
+
+  // SET with the expiry and existence options Redis has. Returns true on OK,
+  // false when NX/XX refused because the key was (or was not) already there.
+  async set(key: string, value: Value, options: SetOptions = {}): boolean {
+    const args: any[] = ["SET", key, value];
+    if (options.nx === true) args.push("NX");
+    if (options.xx === true) args.push("XX");
+    if (options.ex !== undefined) {
+      args.push("EX");
+      args.push(String(options.ex));
+    }
+    if (options.px !== undefined) {
+      args.push("PX");
+      args.push(String(options.px));
+    }
+    if (options.exat !== undefined) {
+      args.push("EXAT");
+      args.push(String(options.exat));
+    }
+    if (options.pxat !== undefined) {
+      args.push("PXAT");
+      args.push(String(options.pxat));
+    }
+    if (options.keepttl === true) args.push("KEEPTTL");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "SET") === "OK";
+  }
+
+  async setnx(key: string, value: Value): boolean {
+    return await this.set(key, value, { nx: true });
+  }
+
+  async getset(key: string, value: Value): string | null {
+    const r = await this.call(["GETSET", key, value]);
+    return asString(r, "GETSET");
+  }
+
+  async append(key: string, value: Value): number {
+    const r = await this.call(["APPEND", key, value]);
+    const n = asNumber(r, "APPEND");
+    return n === null ? 0 : n;
+  }
+
+  async strlen(key: string): number {
+    const r = await this.call(["STRLEN", key]);
+    const n = asNumber(r, "STRLEN");
+    return n === null ? 0 : n;
+  }
+
+  async incr(key: string): number {
+    const r = await this.call(["INCR", key]);
+    const n = asNumber(r, "INCR");
+    return n === null ? 0 : n;
+  }
+
+  async incrby(key: string, delta: number): number {
+    const r = await this.call(["INCRBY", key, String(delta)]);
+    const n = asNumber(r, "INCRBY");
+    return n === null ? 0 : n;
+  }
+
+  async decr(key: string): number {
+    const r = await this.call(["DECR", key]);
+    const n = asNumber(r, "DECR");
+    return n === null ? 0 : n;
+  }
+
+  async decrby(key: string, delta: number): number {
+    const r = await this.call(["DECRBY", key, String(delta)]);
+    const n = asNumber(r, "DECRBY");
+    return n === null ? 0 : n;
+  }
+
+  async mget(keys: string[]): any[] {
+    const args: any[] = ["MGET"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "MGET");
+    const out: any[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asString(items[i], "MGET"));
+    return out;
+  }
+
+  async mset(pairs: any): boolean {
+    const args: any[] = ["MSET"];
+    const keys = Object.keys(pairs);
+    for (let i = 0; i < keys.length; i++) {
+      args.push(keys[i]);
+      args.push(pairs[keys[i]]);
+    }
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "MSET") === "OK";
+  }
+
+  // ---- keys ---------------------------------------------------------------
+
+  async del(...keys: string[]): number {
+    const args: any[] = ["DEL"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "DEL");
+    return n === null ? 0 : n;
+  }
+
+  async unlink(...keys: string[]): number {
+    const args: any[] = ["UNLINK"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "UNLINK");
+    return n === null ? 0 : n;
+  }
+
+  async exists(...keys: string[]): number {
+    const args: any[] = ["EXISTS"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "EXISTS");
+    return n === null ? 0 : n;
+  }
+
+  async expire(key: string, seconds: number, options: ExpireOptions = {}): boolean {
+    const args: any[] = ["EXPIRE", key, String(seconds)];
+    this.pushExpireOptions(args, options);
+    const r = await this.conn.call(args as Value[]);
+    return asNumber(r, "EXPIRE") === 1;
+  }
+
+  async pexpire(key: string, ms: number, options: ExpireOptions = {}): boolean {
+    const args: any[] = ["PEXPIRE", key, String(ms)];
+    this.pushExpireOptions(args, options);
+    const r = await this.conn.call(args as Value[]);
+    return asNumber(r, "PEXPIRE") === 1;
+  }
+
+  private pushExpireOptions(args: any[], options: ExpireOptions): void {
+    if (options.nx === true) args.push("NX");
+    if (options.xx === true) args.push("XX");
+    if (options.gt === true) args.push("GT");
+    if (options.lt === true) args.push("LT");
+  }
+
+  async ttl(key: string): number {
+    const r = await this.call(["TTL", key]);
+    const n = asNumber(r, "TTL");
+    return n === null ? -2 : n;
+  }
+
+  async pttl(key: string): number {
+    const r = await this.call(["PTTL", key]);
+    const n = asNumber(r, "PTTL");
+    return n === null ? -2 : n;
+  }
+
+  async expiretime(key: string): number {
+    const r = await this.call(["EXPIRETIME", key]);
+    const n = asNumber(r, "EXPIRETIME");
+    return n === null ? -2 : n;
+  }
+
+  async persist(key: string): boolean {
+    const r = await this.call(["PERSIST", key]);
+    return asNumber(r, "PERSIST") === 1;
+  }
+
+  async type(key: string): string {
+    const r = await this.call(["TYPE", key]);
+    const s = asString(r, "TYPE");
+    return s === null ? "none" : s;
+  }
+
+  async keys(pattern: string): string[] {
+    const r = await this.call(["KEYS", pattern]);
+    return asStrings(r, "KEYS");
+  }
+
+  async rename(key: string, to: string): void {
+    await this.call(["RENAME", key, to]);
+  }
+
+  async renaming(key: string, to: string): boolean {
+    const r = await this.call(["RENAMENX", key, to]);
+    return asNumber(r, "RENAMENX") === 1;
+  }
+}
+
+// `connect` is the door a program uses: it opens a connection, runs the
+// handshake, and answers a client ready for commands.
+export async fn connect(options: ConnectOptions = {}): Client {
+  return await Client.open(options);
+}
