@@ -1,0 +1,52 @@
+// Every operation the README shows, in one program that compiles.
+//
+//   tandem run examples/tour.tdm -- redis://127.0.0.1:6379
+
+import { connect } from "../src/main.tdm";
+
+const url = os.argv.length > 2 ? os.argv[2] : "redis://127.0.0.1:6379";
+const c = await connect(url);
+
+// get and set
+await c.set("greeting", "hello", { ex: 60 });
+println(await c.get("greeting"));
+
+// a hash
+await c.hsetmap("ada", { name: "Ada", role: "engineer" });
+println(await c.hget("ada", "name"));
+println(await c.hgetall("ada"));
+
+// a list
+await c.rpush("queue", "first", "second");
+println(await c.lrange("queue", 0, -1));
+
+// scan
+for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
+  println("scanned", key);
+}
+
+// a pipeline: one round trip for a hundred writes
+const batch: any[][] = [];
+for (let i = 0; i < 100; i++) batch.push(["SET", "n:" + String(i), String(i)]);
+println((await c.pipeline(batch)).length, "writes");
+
+// a transaction
+const tx = await c.multi();
+await tx.set("account", "10");
+await tx.incr("account");
+const results = await tx.exec();
+println(results[0], results[1]);
+
+// pub/sub on its own connection
+const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
+  println(channel, message);
+});
+await c.publish("news", "hello");
+await delay(50);
+sub.close();
+
+// eval
+println(await c.eval("return ARGV[1]", [], ["hi"]));
+
+await c.del("greeting", "ada", "queue", "account");
+c.close();
