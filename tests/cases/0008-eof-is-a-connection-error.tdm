@@ -1,0 +1,28 @@
+// A server that closes the connection mid-command is a RedisConnectionError,
+// not an empty reply and not a timeout.
+
+import { connect, RedisConnectionError, RedisError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  peer.command();
+  peer.close();
+})();
+
+const client = await connect({ port: srv.port, timeout: 2000 });
+try {
+  await client.call(["GET", "gone"]);
+  assert(false, "a closed server answered");
+} catch (e) {
+  assert(e is RedisConnectionError, "the failure was not a RedisConnectionError: " + String(e));
+  assert(e is RedisError, "a connection error is not a RedisError");
+  assert(e is RedisConnectionError ? e.connectionUsable === false : true, "a dead connection was called usable");
+}
+assert(client.isClosed(), "the connection did not notice the end of the stream");
+client.close();
+srv.close();
+await serving;
+println("0008-eof-is-a-connection-error ok");

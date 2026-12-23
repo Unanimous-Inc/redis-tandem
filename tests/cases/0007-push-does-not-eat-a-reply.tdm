@@ -1,0 +1,33 @@
+// A RESP3 push message arrives between a command and its reply: it is handed
+// to the push handler, and the command still gets its own answer.
+
+import { connect, asString, Reply, PUSH } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+const seen: string[] = [];
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  peer.command();
+  // A push, then the reply to the command that was actually asked.
+  peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
+  peer.send("+PONG\r\n");
+  peer.close();
+})();
+
+const client = await connect({ port: srv.port, timeout: 2000, protocol: 3 });
+client.onPush = (r: Reply): void => {
+  assert(r.kind === PUSH, "the handler was given a " + r.kind);
+  seen.push(asString(r.items[2]) === null ? "" : (asString(r.items[2]) as string));
+};
+
+const pong = await client.call(["PING"]);
+assert(asString(pong) === "PONG", "the reply was lost behind the push");
+assert(seen.length === 1, "the push handler saw " + seen.length + " messages");
+assert(seen[0] === "hello", "the push carried " + seen[0]);
+
+client.close();
+srv.close();
+await serving;
+println("0007-push-does-not-eat-a-reply ok");

@@ -1,0 +1,65 @@
+// A connection writes a command and reads the reply the server sent, and a
+// refusal arrives as a typed error rather than a reply.
+
+import { connect, asString, asNumber, RedisReplyError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  const ping = peer.command();
+  assert(ping.join(" ") === "PING", "the server read " + ping.join(" "));
+  peer.send("+PONG\r\n");
+
+  const set = peer.command();
+  assert(set.join(" ") === "SET greeting hello", "the server read " + set.join(" "));
+  peer.send("+OK\r\n");
+
+  const incr = peer.command();
+  assert(incr.join(" ") === "INCR hits");
+  peer.send(":7\r\n");
+
+  const bad = peer.command();
+  assert(bad[0] === "LPUSH");
+  peer.send("-WRONGTYPE Operation against a key holding the wrong kind of value\r\n");
+
+  const after = peer.command();
+  assert(after[0] === "PING", "the refusal left the stream misaligned");
+  peer.send("+PONG\r\n");
+  peer.close();
+})();
+
+const client = await connect({ port: srv.port, timeout: 2000 });
+assert(client.isClosed() === false);
+assert(client.driver() === "redis");
+
+const pong = await client.call(["PING"]);
+assert(asString(pong) === "PONG");
+
+const ok = await client.call(["SET", "greeting", "hello"]);
+assert(asString(ok) === "OK");
+
+const hits = await client.call(["INCR", "hits"]);
+assert(asNumber(hits) === 7);
+
+try {
+  await client.call(["LPUSH", "k", "v"]);
+  assert(false, "a refusal did not raise");
+} catch (e) {
+  assert(e is RedisReplyError, "the refusal was not a RedisReplyError");
+  assert(e is RedisReplyError ? e.code === "WRONGTYPE" : false, "the code was not WRONGTYPE");
+  assert(e is RedisReplyError ? e.connectionUsable : false, "the connection was called unusable after a refusal");
+  assert(e is RedisReplyError ? e.command === "LPUSH" : false, "the error did not carry the command");
+}
+
+// A refusal is the server answering, so the connection is still usable: the
+// next command is read from the right place in the stream.
+const again = await client.call(["PING"]);
+assert(asString(again) === "PONG");
+
+client.close();
+assert(client.isClosed());
+srv.close();
+await serving;
+println("0004-connection-calls ok");

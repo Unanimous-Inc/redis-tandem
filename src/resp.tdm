@@ -36,6 +36,9 @@ export const VERBATIM: string = "verbatim";
 export const PUSH: string = "push";
 export const BLOBERROR: string = "bloberror";
 
+// Raised internally when a non-blocking parse runs out of bytes.
+export class NeedMore extends Error {}
+
 export class Reply {
   kind: string = NULL;
   text: string = "";
@@ -66,6 +69,7 @@ export class Parser {
   source: () => number[];
   pending: number[] = [];
   pendingAt: number = 0;
+  blocking: boolean = true;
 
   constructor(source: () => number[] = () => []) {
     this.source = source;
@@ -98,6 +102,7 @@ export class Parser {
       chunk = this.source();
     }
     if (chunk.length === 0) {
+      if (!this.blocking) throw new NeedMore("more bytes are needed");
       throw new RedisConnectionError("the server closed the connection mid-reply", "EOF");
     }
     for (let i = 0; i < chunk.length; i++) {
@@ -153,6 +158,24 @@ export class Parser {
     this.pos += 2;
     this.compact();
     return out;
+  }
+
+  // One complete reply, or null when the bytes so far are only part of one.
+  // The buffer keeps what arrived, so the next call resumes where this one
+  // stopped rather than re-reading the stream.
+  tryParse(command: string = ""): Reply | null {
+    const start = this.pos;
+    this.blocking = false;
+    try {
+      const r = this.parse(command);
+      this.blocking = true;
+      return r;
+    } catch (e) {
+      this.pos = start;
+      this.blocking = true;
+      if (e is NeedMore) return null;
+      throw e;
+    }
   }
 
   // One complete reply. `command` only names the call in an error message.
