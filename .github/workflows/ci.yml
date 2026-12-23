@@ -16,7 +16,7 @@ env:
   # The compiler these cases are written against. A unit that needs a newer
   # language feature moves this sha in its own commit, so a red case is never
   # blamed on a compiler that changed under it.
-  TANDEM_REV: 40ac7740d050cf5982c8960cac4b92e950120d8a6d709d76b90848c04cab7464
+  TANDEM_REV: 95d1ffd4ef5cdfee0ca4d4fdf24849bb2b42015eef00cabe21b3e0d8453e91d4
 
 jobs:
   toolchain:
