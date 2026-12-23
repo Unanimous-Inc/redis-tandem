@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The compiler these cases are written against. A unit that needs a newer
+  # language feature moves this sha in its own commit, so a red case is never
+  # blamed on a compiler that changed under it.
+  TANDEM_REV: 40ac7740d050cf5982c8960cac4b92e950120d8a6d709d76b90848c04cab7464
+
+jobs:
+  toolchain:
+    name: tandem ${{ github.sha }}
+    runs-on: ubuntu-latest
+    # This job builds tandem locally, so it starts at the crew ceiling.
+    timeout-minutes: 45
+    steps:
+      - name: Cache the compiler
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/tandem
+            ~/.cache/tandem
+          key: tandem-${{ env.TANDEM_REV }}-${{ runner.os }}
+      - name: Build tandem
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone https://github.com/Unanimous-Inc/tandem "$HOME/tandem"
+          cd "$HOME/tandem"
+          git checkout "$TANDEM_REV"
+          make -j2
+      - name: Smoke the compiler
+        run: |
+          set -euo pipefail
+          printf 'println("tandem ok");\n' > /tmp/hello.tdm
+          out=$("$HOME/tandem/bin/tandem" run /tmp/hello.tdm)
+          test "$out" = "tandem ok"
+
+  unit:
+    name: cases
+    needs: toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the compiler
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tandem
+            ~/.cache/tandem
+          key: tandem-${{ env.TANDEM_REV }}-${{ runner.os }}
+      - name: Cases
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+        run: ./tests/run.sh
+
+  integration:
+    name: against a server
+    needs: toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the compiler
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/tandem
+            ~/.cache/tandem
+          key: tandem-${{ env.TANDEM_REV }}-${{ runner.os }}
+      - name: Integration cases
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: "6379"
+        run: ./tests/run.sh integration

@@ -1,0 +1,145 @@
+// Every reply type RESP2 and RESP3 define is parsed into the Reply that names
+// it, and a stream that arrives in pieces parses the same as one that arrives
+// whole.
+
+import {
+  Parser,
+  Reply,
+  SIMPLE,
+  ERROR,
+  INTEGER,
+  BULK,
+  ARRAY,
+  NULL,
+  MAP,
+  SET,
+  DOUBLE,
+  BOOLEAN,
+  BIGNUM,
+  VERBATIM,
+  PUSH,
+  BLOBERROR } from "../../src/main.tdm";
+import { utf8Encode, utf8Decode } from "../../src/values.tdm";
+
+fn parseOne(text: string): Reply {
+  const p = new Parser();
+  p.feed(utf8Encode(text));
+  return p.parse();
+}
+
+const ok = parseOne("+OK\r\n");
+assert(ok.kind === SIMPLE);
+assert(ok.text === "OK");
+
+const err = parseOne("-WRONGTYPE Operation against a key holding the wrong kind of value\r\n");
+assert(err.kind === ERROR);
+assert(err.text.startsWith("WRONGTYPE "));
+assert(err.isError());
+
+const n = parseOne(":42\r\n");
+assert(n.kind === INTEGER);
+assert(n.num === 42);
+
+const neg = parseOne(":-7\r\n");
+assert(neg.num === -7);
+
+const bulk = parseOne("$5\r\nhello\r\n");
+assert(bulk.kind === BULK);
+assert(bulk.bytes.join(",") === "104,101,108,108,111");
+
+const empty = parseOne("$0\r\n\r\n");
+assert(empty.kind === BULK);
+assert(empty.bytes.length === 0);
+
+// RESP2's null bulk and RESP3's null are one shape to a caller.
+const null2 = parseOne("$-1\r\n");
+assert(null2.kind === NULL);
+const null3 = parseOne("_\r\n");
+assert(null3.kind === NULL);
+
+const dbl = parseOne(",3.5\r\n");
+assert(dbl.kind === DOUBLE);
+assert(dbl.num === 3.5);
+
+const yes = parseOne("#t\r\n");
+assert(yes.kind === BOOLEAN);
+assert(yes.flag);
+const no = parseOne("#f\r\n");
+assert(!no.flag);
+
+const big = parseOne("(3492890328409238509324850943850943825024385\r\n");
+assert(big.kind === BIGNUM);
+assert(big.text === "3492890328409238509324850943850943825024385");
+
+const verb = parseOne("=15\r\ntxt:Some string\r\n");
+assert(verb.kind === VERBATIM);
+assert(verb.text === "txt:Some string");
+
+const arr = parseOne("*3\r\n$3\r\none\r\n$3\r\ntwo\r\n:3\r\n");
+assert(arr.kind === ARRAY);
+assert(arr.items.length === 3);
+assert(utf8Decode(arr.items[0].bytes) === "one");
+assert(utf8Decode(arr.items[1].bytes) === "two");
+assert(arr.items[2].num === 3);
+
+const emptyArr = parseOne("*0\r\n");
+assert(emptyArr.kind === ARRAY);
+assert(emptyArr.items.length === 0);
+
+const nullArr = parseOne("*-1\r\n");
+assert(nullArr.kind === NULL);
+
+const set = parseOne("~2\r\n+a\r\n+b\r\n");
+assert(set.kind === SET);
+assert(set.items.length === 2);
+
+const map = parseOne("%1\r\n+first\r\n:1\r\n");
+assert(map.kind === MAP);
+assert(map.items.length === 2);
+assert(map.items[0].text === "first");
+assert(map.items[1].num === 1);
+
+const push = parseOne(">2\r\n+subscribe\r\n+channel\r\n");
+assert(push.kind === PUSH);
+assert(push.items[0].text === "subscribe");
+
+const blob = parseOne("!21\r\nSYNTAX invalid syntax\r\n");
+assert(blob.kind === BLOBERROR);
+assert(blob.isError());
+assert(blob.text === "SYNTAX invalid syntax");
+
+// An attribute rides on the reply that follows it, and does not become one.
+const tagged = parseOne("|1\r\n$14\r\nkey-popularity\r\n,90\r\n*2\r\n$1\r\na\r\n:1\r\n");
+assert(tagged.kind === ARRAY);
+assert(tagged.attr !== null);
+assert(tagged.attr.items[1].num === 90);
+
+// A stream that arrives one byte at a time parses to the same reply: the
+// parser asks its source for more rather than assuming a chunk is a message.
+const drip: number[] = utf8Encode("*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n");
+let cursor = 0;
+const sliced = new Parser(() => {
+  if (cursor >= drip.length) return [];
+  const b = drip[cursor];
+  cursor += 1;
+  return [b];
+});
+const same = sliced.parse();
+assert(same.kind === ARRAY);
+assert(utf8Decode(same.items[1].bytes) === "bar");
+
+// Bytes and lines that straddle a chunk boundary are still one reply.
+const halves = utf8Encode("$10\r\n0123456789\r\n");
+const firstHalf = halves.slice(0, 7);
+let halfSent = false;
+const split = new Parser(() => {
+  if (halfSent) return [];
+  halfSent = true;
+  return halves.slice(7);
+});
+split.feed(firstHalf);
+const long = split.parse();
+assert(long.bytes.length === 10);
+assert(long.bytes[9] === 0x39);
+
+println("0001-resp-parses-every-type ok");

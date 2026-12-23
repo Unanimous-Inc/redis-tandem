@@ -1,0 +1,45 @@
+// redis — a Redis client for Tandem, speaking RESP over a socket.
+//
+// The layers, in the order a call passes through them:
+//
+//   resp.tdm      the wire format: parse a reply, write a command
+//   conn.tdm      one connection: connect, auth, timeouts, pipelining
+//   pool.tdm      several connections: acquire, health check, reconnect
+//   command modules (strings, keys, hashes, lists, sets, sorted sets,
+//   scan, transactions, pubsub, scripting) the doors a program calls
+//
+// Nothing here links a C client. The connection is `net.connect`, the bytes
+// are `net.send` and `net.recvBytes`, and the protocol is written in this
+// package.
+
+export {
+  RedisError,
+  RedisReplyError,
+  RedisTimeoutError,
+  RedisConnectionError,
+  RedisProtocolError,
+  errorCodeOf,
+  errorTextOf } from "./errors.tdm";
+
+export { bytesOf, utf8Decode, utf8Encode, lengthOf, bytesEqual, describeValue } from "./values.tdm";
+
+export {
+  Reply,
+  Parser,
+  encode,
+  encodeInto,
+  flatten,
+  SIMPLE,
+  ERROR,
+  INTEGER,
+  BULK,
+  ARRAY,
+  NULL,
+  MAP,
+  SET,
+  DOUBLE,
+  BOOLEAN,
+  BIGNUM,
+  VERBATIM,
+  PUSH,
+  BLOBERROR } from "./resp.tdm";

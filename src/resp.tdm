@@ -1,0 +1,339 @@
+// RESP, the wire format a Redis server speaks.
+//
+// Every reply is one of a few tagged shapes, and RESP3 adds the rest of them
+// (maps, sets, doubles, booleans, verbatim text, big numbers, blob errors and
+// push messages) to RESP2's five. Parsing produces a `Reply` for each, without
+// deciding what it means: the connection layer turns a reply into a value, and
+// turns an error reply into a typed exception.
+//
+// Writing never builds one byte array out of a whole command: an argument that
+// is already text stays text and is written as it is, and only a byte-array
+// argument is copied. A frame is therefore a list of chunks, sent in order.
+
+import { RedisConnectionError, RedisProtocolError } from "./errors.tdm";
+import { utf8Decode } from "./values.tdm";
+
+type Value = string | number[];
+
+export type Chunk = string | number[];
+
+// The tags a Reply can carry. `simple`, `bulk`, `verbatim` and `bignum` hold
+// text; `integer` and `double` hold a number; `boolean` a boolean; `bulk` and
+// `bloberror` hold bytes; `array`, `set` and `push` hold items; `map` holds
+// pairs flattened as key, value, key, value.
+export const SIMPLE: string = "simple";
+export const ERROR: string = "error";
+export const INTEGER: string = "integer";
+export const BULK: string = "bulk";
+export const ARRAY: string = "array";
+export const NULL: string = "null";
+export const MAP: string = "map";
+export const SET: string = "set";
+export const DOUBLE: string = "double";
+export const BOOLEAN: string = "boolean";
+export const BIGNUM: string = "bignum";
+export const VERBATIM: string = "verbatim";
+export const PUSH: string = "push";
+export const BLOBERROR: string = "bloberror";
+
+export class Reply {
+  kind: string = NULL;
+  text: string = "";
+  num: number = 0;
+  flag: boolean = false;
+  bytes: number[] = [];
+  items: Reply[] = [];
+  attr: Reply | null = null;
+
+  constructor(kind: string) {
+    this.kind = kind;
+  }
+
+  isError(): boolean {
+    return this.kind === ERROR || this.kind === BLOBERROR;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+
+// The parser takes bytes from a source: a socket in a client, or a canned
+// array in a test. An empty chunk means the stream ended, which is a
+// connection failure rather than a reply of some kind.
+export class Parser {
+  buf: number[] = [];
+  pos: number = 0;
+  source: () => number[];
+  pending: number[] = [];
+  pendingAt: number = 0;
+
+  constructor(source: () => number[] = () => []) {
+    this.source = source;
+  }
+
+  // Feed bytes that were already read, ahead of anything the source will give.
+  feed(chunk: number[]): void {
+    for (let i = 0; i < chunk.length; i++) {
+      this.pending.push(chunk[i]);
+    }
+  }
+
+  buffered(): number {
+    return this.buf.length - this.pos + (this.pending.length - this.pendingAt);
+  }
+
+  reset(): void {
+    this.buf = [];
+    this.pos = 0;
+    this.pending = [];
+    this.pendingAt = 0;
+  }
+
+  private pull(): void {
+    let chunk: number[] = [];
+    if (this.pendingAt < this.pending.length) {
+      chunk = this.pending.slice(this.pendingAt);
+      this.pendingAt = this.pending.length;
+    } else {
+      chunk = this.source();
+    }
+    if (chunk.length === 0) {
+      throw new RedisConnectionError("the server closed the connection mid-reply", "EOF");
+    }
+    for (let i = 0; i < chunk.length; i++) {
+      this.buf.push(chunk[i]);
+    }
+  }
+
+  // At least `n` unread bytes are in the buffer.
+  ensure(n: number): void {
+    while (this.buf.length - this.pos < n) {
+      this.pull();
+    }
+  }
+
+  // One more byte is unread, and its index is returned.
+  peek(): number {
+    this.ensure(1);
+    return this.buf[this.pos];
+  }
+
+  private compact(): void {
+    if (this.pos > 65536 && this.pos * 2 > this.buf.length) {
+      this.buf = this.buf.slice(this.pos);
+      this.pos = 0;
+    }
+  }
+
+  // A CRLF-terminated line, without the CRLF.
+  line(): string {
+    let i = this.pos;
+    while (true) {
+      while (i + 1 < this.buf.length) {
+        if (this.buf[i] === 13 && this.buf[i + 1] === 10) {
+          const text = utf8Decode(this.buf.slice(this.pos, i));
+          this.pos = i + 2;
+          this.compact();
+          return text;
+        }
+        i++;
+      }
+      this.ensure(i - this.pos + 2);
+    }
+    throw new RedisProtocolError("a line ended without CRLF");
+  }
+
+  private take(n: number): number[] {
+    this.ensure(n + 2);
+    const out = this.buf.slice(this.pos, this.pos + n);
+    this.pos += n;
+    if (this.buf[this.pos] !== 13 || this.buf[this.pos + 1] !== 10) {
+      throw new RedisProtocolError("a bulk string of " + n + " bytes was not followed by CRLF");
+    }
+    this.pos += 2;
+    this.compact();
+    return out;
+  }
+
+  // One complete reply. `command` only names the call in an error message.
+  parse(command: string = ""): Reply {
+    const tag = this.peek();
+    this.pos += 1;
+    const kind = String.fromCharCode(tag);
+    if (kind === "+") {
+      const r = new Reply(SIMPLE);
+      r.text = this.line();
+      return r;
+    }
+    if (kind === "-") {
+      const r = new Reply(ERROR);
+      r.text = this.line();
+      return r;
+    }
+    if (kind === ":") {
+      const r = new Reply(INTEGER);
+      r.num = parseNumber(this.line(), command);
+      return r;
+    }
+    if (kind === ",") {
+      const r = new Reply(DOUBLE);
+      r.text = this.line();
+      r.num = parseNumber(r.text, command);
+      return r;
+    }
+    if (kind === "#") {
+      const r = new Reply(BOOLEAN);
+      r.flag = this.line() === "t";
+      return r;
+    }
+    if (kind === "(") {
+      const r = new Reply(BIGNUM);
+      r.text = this.line();
+      return r;
+    }
+    if (kind === "_") {
+      this.line();
+      return new Reply(NULL);
+    }
+    if (kind === "$") {
+      const len = parseNumber(this.line(), command);
+      const r = new Reply(BULK);
+      if (len < 0) {
+        r.kind = NULL;
+        return r;
+      }
+      r.bytes = this.take(len);
+      return r;
+    }
+    if (kind === "!") {
+      const len = parseNumber(this.line(), command);
+      const r = new Reply(BLOBERROR);
+      r.bytes = this.take(len);
+      r.text = utf8Decode(r.bytes);
+      return r;
+    }
+    if (kind === "=") {
+      const len = parseNumber(this.line(), command);
+      const r = new Reply(VERBATIM);
+      r.bytes = this.take(len);
+      r.text = utf8Decode(r.bytes);
+      return r;
+    }
+    if (kind === "*") {
+      return this.aggregate(ARRAY, parseNumber(this.line(), command), command);
+    }
+    if (kind === "~") {
+      return this.aggregate(SET, parseNumber(this.line(), command), command);
+    }
+    if (kind === ">") {
+      return this.aggregate(PUSH, parseNumber(this.line(), command), command);
+    }
+    if (kind === "%") {
+      const n = parseNumber(this.line(), command);
+      return this.aggregate(MAP, n < 0 ? n : n * 2, command);
+    }
+    if (kind === "|") {
+      const n = parseNumber(this.line(), command);
+      const attr = this.aggregate(MAP, n < 0 ? n : n * 2, command);
+      const r = this.parse(command);
+      r.attr = attr;
+      return r;
+    }
+    throw new RedisProtocolError("unknown reply type '" + kind + "'", command);
+  }
+
+  private aggregate(kind: string, count: number, command: string): Reply {
+    const r = new Reply(kind);
+    if (count < 0) {
+      r.kind = NULL;
+      return r;
+    }
+    const items: Reply[] = [];
+    for (let i = 0; i < count; i++) {
+      items.push(this.parse(command));
+    }
+    r.items = items;
+    return r;
+  }
+}
+
+fn parseNumber(text: string, command: string): number {
+  const n = Number(text);
+  if (n !== n) throw new RedisProtocolError("'" + text + "' is not a number", command);
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+
+// Append a chunk, merging text into text. A command of text arguments is one
+// string by the time it is sent.
+export fn pushChunk(out: Chunk[], chunk: Chunk): void {
+  if (!Array.isArray(chunk)) {
+    const last = out.length - 1;
+    if (last >= 0 && !Array.isArray(out[last])) {
+      out[last] = (out[last] as string) + chunk;
+      return;
+    }
+  }
+  out.push(chunk);
+}
+
+// The frame for one command, appended to `out` as chunks.
+export fn encodeInto(args: Value[], out: Chunk[]): void {
+  let head = "*" + args.length + "\r\n";
+  for (let i = 0; i < args.length; i++) {
+    const v = args[i];
+    const len = Array.isArray(v) ? (v as number[]).length : (v as string).byteLength();
+    head = head + "$" + len + "\r\n";
+    pushChunk(out, head);
+    head = "";
+    pushChunk(out, v);
+    pushChunk(out, "\r\n");
+  }
+}
+
+export fn encode(args: Value[]): Chunk[] {
+  const out: Chunk[] = [];
+  encodeInto(args, out);
+  return out;
+}
+
+// Decode a frame's chunks back into bytes, which is what a test needs to read
+// what a client would have written.
+export fn flatten(chunks: Chunk[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    if (!Array.isArray(c)) {
+      const bytes = utf8Bytes(c);
+      for (let k = 0; k < bytes.length; k++) out.push(bytes[k]);
+    } else {
+      for (let k = 0; k < c.length; k++) out.push(c[k]);
+    }
+  }
+  return out;
+}
+
+fn utf8Bytes(s: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const cp = s.charCodeAt(i);
+    if (cp < 0x80) {
+      out.push(cp);
+    } else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6));
+      out.push(0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      out.push(0xe0 | (cp >> 12));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xf0 | (cp >> 18));
+      out.push(0x80 | ((cp >> 12) & 0x3f));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    }
+  }
+  return out;
+}
