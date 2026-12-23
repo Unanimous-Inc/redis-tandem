@@ -10,33 +10,22 @@
 // program from one sent once. The dead connection is dropped, the next
 // `acquire` opens a fresh one, and the error is the caller's to handle.
 //
-//     const pool = new Pool({ host: "127.0.0.1", port: 6379, size: 4 });
-//     const replies = await pool.withClient(async (c) => c.call(["PING"]));
+//     const pool = new Pool("redis://127.0.0.1:6379", 4);
+//     const reply = await pool.withClient(async (c) => c.call(["PING"]));
 //     pool.close();
 
 import { Connection, ConnectOptions, connect, closedError } from "./conn.tdm";
-
-export interface PoolOptions {
-  host?: string;
-  port?: number;
-  username?: string;
-  password?: string;
-  db?: number;
-  protocol?: number;
-  name?: string;
-  timeout?: number;
-  connectTimeout?: number;
-  size?: number;
-  idleTimeout?: number;
-}
+import { parseUrl } from "./url.tdm";
 
 const DEFAULT_SIZE: number = 8;
 const DEFAULT_IDLE_MS: number = 30000;
+const DEFAULT_TIMEOUT: number = 5000;
 
 export class Pool {
-  options: PoolOptions;
+  url: string;
   max: number;
   idleTimeout: number;
+  cmdTimeout: number;
   idle: Connection[] = [];
   idleSince: number[] = [];
   total: number = 0;
@@ -46,25 +35,23 @@ export class Pool {
   closed: boolean = false;
   waiters: any[] = [];
 
-  constructor(options: PoolOptions = {}) {
-    this.options = options;
-    this.max = options.size === undefined ? DEFAULT_SIZE : options.size;
-    this.idleTimeout = options.idleTimeout === undefined ? DEFAULT_IDLE_MS : options.idleTimeout;
-    if (this.max < 1) this.max = 1;
+  constructor(url: string = "redis://127.0.0.1:6379", size: number = DEFAULT_SIZE, idleTimeout: number = DEFAULT_IDLE_MS, timeout: number = DEFAULT_TIMEOUT) {
+    this.url = url;
+    this.max = size < 1 ? 1 : size;
+    this.idleTimeout = idleTimeout;
+    this.cmdTimeout = timeout;
   }
 
   private connectOptions(): ConnectOptions {
-    const o = this.options;
+    const u = parseUrl(this.url);
     const out: ConnectOptions = {};
-    out.host = o.host;
-    out.port = o.port;
-    out.username = o.username;
-    out.password = o.password;
-    out.db = o.db;
-    out.protocol = o.protocol;
-    out.name = o.name;
-    out.timeout = o.timeout;
-    out.connectTimeout = o.connectTimeout;
+    out.host = u.host;
+    out.port = u.port;
+    out.db = u.db;
+    out.protocol = u.protocol;
+    out.timeout = this.cmdTimeout;
+    if (u.username !== "") out.username = u.username;
+    if (u.password !== "") out.password = u.password;
     return out;
   }
 

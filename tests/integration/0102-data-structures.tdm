@@ -1,10 +1,10 @@
 // Hashes, lists, sets and sorted sets against a real server.
 
 import { connect, ScoredMember } from "../../src/main.tdm";
-import { redisOptions, prefix } from "../lib/redis.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
 
 const p = prefix("0102");
-const c = await connect(redisOptions());
+const c = await connect(redisUrl());
 const h = p + "h";
 const l = p + "l";
 const s = p + "s";

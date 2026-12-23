@@ -1,10 +1,10 @@
 // SCAN walks a keyspace to a cursor of "0" and every key is seen once.
 
 import { connect } from "../../src/main.tdm";
-import { redisOptions, prefix } from "../lib/redis.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
 
 const p = prefix("0103");
-const c = await connect(redisOptions());
+const c = await connect(redisUrl());
 
 // A clean slate for the prefix, so the count is this case's own.
 const old = await c.scanAll({ match: p + "*", count: 500 });

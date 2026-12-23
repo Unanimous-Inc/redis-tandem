@@ -14,7 +14,7 @@ const serving = (async (): void => {
   peer.close();
 })();
 
-const client = await connect({ port: srv.port, timeout: 150 });
+const client = await connect("redis://127.0.0.1:" + String(srv.port), 150);
 const started = Date.now();
 try {
   await client.call(["GET", "slow"]);

@@ -1,0 +1,21 @@
+// A pipeline is one round trip for many commands; a pool hands out healthy
+// connections without opening one per call.
+
+import { connect, Pool } from "../src/main.tdm";
+
+const url = os.argv.length > 2 ? os.argv[2] : "redis://127.0.0.1:6379";
+const c = await connect(url);
+
+const batch: any[][] = [];
+for (let i = 0; i < 1000; i++) batch.push(["SET", "counter:" + String(i), String(i)]);
+const replies = await c.pipeline(batch);
+println("wrote", replies.length, "keys");
+c.close();
+
+const pool = new Pool(url, 4);
+const value = await pool.withClient(async (conn): string => {
+  const r = await conn.call(["GET", "counter:7"]);
+  return r.kind === "bulk" ? "read" : "";
+});
+println("pool:", value);
+pool.close();

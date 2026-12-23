@@ -22,11 +22,11 @@ const serving = (async (): void => {
   peer.close();
 })();
 
-const client = await connect({ port: srv.port, timeout: 2000, protocol: 3 });
-client.onPush = (r: Reply): void => {
+const client = await connect("redis://127.0.0.1:" + String(srv.port) + "?protocol=3", 2000);
+client.onPush((r: Reply): void => {
   assert(r.kind === PUSH, "the handler was given a " + r.kind);
   seen.push(asString(r.items[2]) === null ? "" : (asString(r.items[2]) as string));
-};
+});
 
 const pong = await client.call(["PING"]);
 assert(asString(pong) === "PONG", "the reply was lost behind the push");

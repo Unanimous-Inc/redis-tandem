@@ -13,6 +13,10 @@ export fn redisPort(): number {
   return p === undefined || p === "" ? 6379 : Number(p);
 }
 
+export fn redisUrl(): string {
+  return "redis://" + redisHost() + ":" + String(redisPort());
+}
+
 export fn redisOptions(): ConnectOptions {
   const o: ConnectOptions = {};
   o.host = redisHost();

@@ -6,14 +6,15 @@
 // with one difference: every call is awaited, because a network round trip is
 // asynchronous even when it looks like a function call.
 //
-//     const client = await connect();
-//     await client.set("greeting", "hello", { ex: 60 });
-//     println(await client.get("greeting"));
-//     client.close();
+//     const c = await connect("redis://127.0.0.1:6379");
+//     await c.set("greeting", "hello", { ex: 60 });
+//     println(await c.get("greeting"));
+//     c.close();
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
 import { Reply } from "./resp.tdm";
 import { utf8Decode } from "./values.tdm";
+import { parseUrl } from "./url.tdm";
 
 type Value = string | number[];
 import {
@@ -79,6 +80,18 @@ export class Client {
 
   isClosed(): boolean {
     return this.conn.isClosed();
+  }
+
+  // RESP3 pushes (pub/sub messages, invalidations) go to this handler instead
+  // of being read as the answer to the next command.
+  onPush(handler: any): void {
+    this.conn.onPush = handler;
+  }
+
+  // The raw connection, for a caller that needs the pipeline or the protocol
+  // number rather than the tidy surface.
+  connection(): Connection {
+    return this.conn;
   }
 
   // The escape hatch: any command the typed doors do not cover.
@@ -613,9 +626,7 @@ export class Client {
   }
 }
 
-// `connect` is the door a program uses: it opens a connection, runs the
-// handshake, and answers a client ready for commands.
-// A member and its score, the shape zrange(..., true) answers.
+// A member and its score, the shape a sorted-set range with scores answers.
 export class ScoredMember {
   member: string = "";
   score: number = 0;
@@ -641,6 +652,20 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
   return out;
 }
 
-export async fn connect(options: ConnectOptions = {}): Client {
-  return await Client.open(options);
+// `connect` is the door: a Redis URL in, a client ready for commands out.
+//
+//     const c = await connect("redis://127.0.0.1:6379");
+//     await c.set("greeting", "hello", { ex: 60 });
+//     println(await c.get("greeting"));
+export async fn connect(url: string = "redis://127.0.0.1:6379", timeout: number = 5000): Client {
+  const u = parseUrl(url);
+  const o: ConnectOptions = {};
+  o.host = u.host;
+  o.port = u.port;
+  o.db = u.db;
+  o.protocol = u.protocol;
+  o.timeout = timeout;
+  if (u.username !== "") o.username = u.username;
+  if (u.password !== "") o.password = u.password;
+  return await Client.open(o);
 }
