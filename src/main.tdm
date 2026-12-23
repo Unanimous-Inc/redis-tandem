@@ -30,6 +30,8 @@ export {
   closedError,
   commandName } from "./conn.tdm";
 
+export { Pool, PoolOptions } from "./pool.tdm";
+
 export {
   asString,
   asBytes,

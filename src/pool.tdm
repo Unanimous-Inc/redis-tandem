@@ -1,0 +1,185 @@
+// A pool of connections.
+//
+// The pool exists for two things a single connection cannot do: hand out a
+// healthy connection to whoever asks, and replace a connection that has died
+// between calls.
+//
+// What it will not do is retry a command. A command that was in flight when
+// the connection broke raises `RedisConnectionError` to the caller — the pool
+// keeps no copy of it, because a `SET` or an `INCR` sent twice is a different
+// program from one sent once. The dead connection is dropped, the next
+// `acquire` opens a fresh one, and the error is the caller's to handle.
+//
+//     const pool = new Pool({ host: "127.0.0.1", port: 6379, size: 4 });
+//     const replies = await pool.withClient(async (c) => c.call(["PING"]));
+//     pool.close();
+
+import { Connection, ConnectOptions, connect, closedError } from "./conn.tdm";
+
+export interface PoolOptions {
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  db?: number;
+  protocol?: number;
+  name?: string;
+  timeout?: number;
+  connectTimeout?: number;
+  size?: number;
+  idleTimeout?: number;
+}
+
+const DEFAULT_SIZE: number = 8;
+const DEFAULT_IDLE_MS: number = 30000;
+
+export class Pool {
+  options: PoolOptions;
+  max: number;
+  idleTimeout: number;
+  idle: Connection[] = [];
+  idleSince: number[] = [];
+  total: number = 0;
+  created: number = 0;
+  reconnects: number = 0;
+  healthChecks: number = 0;
+  closed: boolean = false;
+  waiters: any[] = [];
+
+  constructor(options: PoolOptions = {}) {
+    this.options = options;
+    this.max = options.size === undefined ? DEFAULT_SIZE : options.size;
+    this.idleTimeout = options.idleTimeout === undefined ? DEFAULT_IDLE_MS : options.idleTimeout;
+    if (this.max < 1) this.max = 1;
+  }
+
+  private connectOptions(): ConnectOptions {
+    const o = this.options;
+    const out: ConnectOptions = {};
+    out.host = o.host;
+    out.port = o.port;
+    out.username = o.username;
+    out.password = o.password;
+    out.db = o.db;
+    out.protocol = o.protocol;
+    out.name = o.name;
+    out.timeout = o.timeout;
+    out.connectTimeout = o.connectTimeout;
+    return out;
+  }
+
+  private async dial(): Connection {
+    this.total++;
+    try {
+      const conn = await connect(this.connectOptions());
+      if (this.created > 0) this.reconnects++;
+      this.created++;
+      return conn;
+    } catch (e) {
+      this.total--;
+      throw e;
+    }
+  }
+
+  // A connection that sat idle past the timeout is asked to answer before it is
+  // handed out again. A ping that fails means the server closed it while it sat
+  // there; that is the pool's business, not the caller's.
+  private async stillAlive(conn: Connection): boolean {
+    if (conn.isClosed()) return false;
+    this.healthChecks++;
+    try {
+      await conn.call(["PING"]);
+      return true;
+    } catch (e) {
+      conn.close();
+      return false;
+    }
+  }
+
+  async acquire(): Connection {
+    if (this.closed) throw closedError("");
+    while (this.idle.length > 0) {
+      const conn: any = this.idle.pop();
+      const since: any = this.idleSince.pop();
+      if (conn.isClosed()) {
+        this.total--;
+        continue;
+      }
+      if (this.idleTimeout >= 0 && Date.now() - (since as number) > this.idleTimeout) {
+        const ok = await this.stillAlive(conn as Connection);
+        if (!ok) {
+          this.total--;
+          continue;
+        }
+      }
+      return conn as Connection;
+    }
+    if (this.total < this.max) {
+      return await this.dial();
+    }
+    return await new Promise((resolve: any, reject: any): void => {
+      this.waiters.push({ resolve: resolve, reject: reject });
+    });
+  }
+
+  // Hand the connection back. A connection that broke, or one that was handed
+  // straight to a waiter, never touches the idle list.
+  release(conn: Connection): void {
+    if (this.closed || conn.isClosed()) {
+      conn.close();
+      if (this.total > 0) this.total--;
+      this.wakeOne();
+      return;
+    }
+    if (this.waiters.length > 0) {
+      const waiter: any = this.waiters.shift();
+      waiter.resolve(conn);
+      return;
+    }
+    if (this.idle.length < this.max) {
+      this.idle.push(conn);
+      this.idleSince.push(Date.now());
+      return;
+    }
+    conn.close();
+    if (this.total > 0) this.total--;
+  }
+
+  // A slot freed without a connection to give: let the next waiter dial.
+  private wakeOne(): void {
+    if (this.waiters.length > 0) {
+      const waiter: any = this.waiters.shift();
+      waiter.resolve(null);
+    }
+  }
+
+  // Acquire, run the body, release — including when the body throws. A waiter
+  // that was woken with no connection dials its own.
+  async withClient(body: any): any {
+    let conn: any = await this.acquire();
+    if (conn === null) conn = await this.dial();
+    try {
+      const out: any = await body(conn as Connection);
+      this.release(conn as Connection);
+      return out;
+    } catch (e) {
+      // A body that failed on a dead connection gets the connection replaced
+      // on the next acquire; the failure itself is the caller's.
+      this.release(conn as Connection);
+      throw e;
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (let i = 0; i < this.idle.length; i++) this.idle[i].close();
+    this.idle = [];
+    this.idleSince = [];
+    this.total = 0;
+    while (this.waiters.length > 0) {
+      const waiter: any = this.waiters.shift();
+      waiter.reject(closedError(""));
+    }
+  }
+}
