@@ -264,7 +264,7 @@ export class Connection {
     const bytes = first as number[];
     if (bytes.length === 0) {
       this.closed = true;
-      throw new RedisConnectionError("EOF: the server closed the connection", "EOF", command);
+      throw new RedisConnectionError("the server closed the connection", "EOF", command);
     }
     this.parser.feed(bytes);
   }

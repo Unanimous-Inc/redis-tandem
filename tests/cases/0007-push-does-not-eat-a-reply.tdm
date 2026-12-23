@@ -9,7 +9,13 @@ const seen: string[] = [];
 
 const serving = (async (): void => {
   const peer = await srv.accept();
-  peer.command();
+  // The handshake asks for RESP3 first.
+  const hello = peer.command();
+  assert(hello[0] === "HELLO" && hello[1] === "3", "the handshake did not ask for RESP3: " + hello.join(" "));
+  peer.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  const ping = peer.command();
+  assert(ping[0] === "PING");
   // A push, then the reply to the command that was actually asked.
   peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
   peer.send("+PONG\r\n");
