@@ -9,74 +9,172 @@ linked: the frames are written by this package, the bytes go out with
 import { connect } from "redis/src/main.tdm";
 
 const c = await connect("redis://127.0.0.1:6379");
-
-await c.set("greeting", "hello", { ex: 60 });
-println(await c.get("greeting"));          // hello
-
-await c.hsetmap("ada", { name: "Ada", role: "engineer" });
-println(await c.hget("ada", "name"));      // Ada
-
-await c.del("greeting", "ada");
-c.close();
 ```
 
-One entry point: `connect(url)` answers a client, and every command is a
-method on it that answers a value. The URL takes credentials, a port and a
-database the way Redis URLs do (`redis://user:secret@host:6380/2`), and
-`rediss://` is refused rather than quietly downgraded because tandem's `net`
-has no TLS socket.
+One entry point: `connect(url)` answers a client, and every command is a method
+that answers a value. The URL takes credentials, a port and a database the way
+Redis URLs do (`redis://user:secret@host:6380/2`), and `rediss://` is refused
+rather than quietly downgraded because tandem's `net` has no TLS socket.
 
-## What it speaks
+## Every operation
 
-- **RESP2 and RESP3**, both directions: every reply type either protocol
-  defines parses, and `?protocol=3` on the URL runs the handshake with
-  `HELLO 3`.
-- **Binary values**: a value is text or bytes, and both round-trip — including
-  a NUL byte and a megabyte in one value.
-- **Pipelining**: `c.pipeline([...])` writes every command before reading any
-  reply, which is what makes ten thousand `SET`s one round trip.
-- **Push messages** (RESP3) go to the handler instead of being mistaken for the
-  next command's answer.
-- **Typed failures**: a server refusal (`RedisReplyError` carrying Redis's own
-  code), a timeout (`RedisTimeoutError`), a dead connection
-  (`RedisConnectionError`) and malformed bytes (`RedisProtocolError`), each
-  naming the command and whether the connection survived it.
+Each block below is a snippet from [`examples/tour.tdm`](examples/tour.tdm),
+which CI compiles with the rest of the package.
+
+### get and set
+
+```tandem
+await c.set("greeting", "hello", { ex: 60 });
+println(await c.get("greeting"));       // hello
+```
+
+`set` takes `ex` or `px` (seconds or milliseconds), `exat` or `pxat` (a Unix
+deadline), `nx` or `xx` (only if absent, only if present) and `keepttl`. It
+answers `true` or `false` — a refused NX is `false`, not an exception.
+`getBytes` reads a value that is not text as bytes.
+
+### a hash
+
+```tandem
+await c.hsetmap("ada", { name: "Ada", role: "engineer" });
+println(await c.hget("ada", "name"));   // Ada
+println(await c.hgetall("ada"));        // { name: "Ada", role: "engineer" }
+```
+
+### a list
+
+```tandem
+await c.rpush("queue", "first", "second");
+println(await c.lrange("queue", 0, -1));  // ["first", "second"]
+```
+
+### a sorted set
+
+```tandem
+await c.zadd("scores", 10, "ada");
+await c.zadd("scores", 20, "grace");
+for (const m of await c.zrange("scores", 0, -1, true)) {
+  println(m.member, m.score);
+}
+```
+
+### scan
+
+```tandem
+for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
+  println("scanned", key);
+}
+```
+
+`scan(cursor, options)` answers one page (`cursor`, `keys`); `scanAll` follows
+the cursor until it is back to `"0"` and answers each key once.
+
+### a pipeline
+
+```tandem
+const batch: any[][] = [];
+for (let i = 0; i < 100; i++) batch.push(["SET", "n:" + String(i), String(i)]);
+println((await c.pipeline(batch)).length, "writes");   // 100 writes
+```
+
+Every command is written before any reply is read: one round trip, not a
+hundred.
+
+### a transaction
+
+```tandem
+const tx = await c.multi();
+await tx.set("account", "10");
+await tx.incr("account");
+const results = await tx.exec();        // ["OK", 11]
+```
+
+A command Redis refuses while the transaction runs comes back as a
+`RedisReplyError` at its own position in `results`; the commands that succeeded
+stay applied. `await tx.discard()` throws the queue away.
+
+### pub/sub
+
+```tandem
+const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
+  println(channel, message);
+});
+await c.publish("news", "hello");       // hello
+sub.close();
+```
+
+A subscription is its own connection, so commands on `c` keep running while
+messages arrive. `subscribe` returns once every channel is confirmed.
+
+### eval
+
+```tandem
+println(await c.eval("return ARGV[1]", [], ["hi"]));   // hi
+```
+
+Keys go in `KEYS` and arguments in `ARGV`; `evalsha(sha, keys, args)` runs a
+script the server already has, and `scriptLoad(script)` answers its sha.
+
+### errors
+
+```tandem
+try {
+  await c.incr("not-a-number");
+} catch (e) {
+  if (e is RedisReplyError) println(e.code, e.connectionUsable);
+}
+```
+
+Four failures, each catchable on its own: `RedisReplyError` (a refusal, with
+Redis's own code), `RedisTimeoutError` (no reply in time),
+`RedisConnectionError` (the socket is gone) and `RedisProtocolError` (bytes that
+are not RESP). Every one names the command and says whether the connection
+survived it.
 
 ## Commands
 
 | family | calls |
 | --- | --- |
-| strings | `get`, `getBytes`, `set` (`ex`, `px`, `exat`, `pxat`, `nx`, `xx`, `keepttl`), `setnx`, `getset`, `append`, `strlen`, `incr`, `incrby`, `decr`, `decrby`, `mget`, `mset` |
-| keys | `del`, `unlink`, `exists`, `expire`, `pexpire` (`nx`, `xx`, `gt`, `lt`), `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename` |
+| strings | `get`, `getBytes`, `set`, `setnx`, `getset`, `append`, `strlen`, `incr`, `incrby`, `decr`, `decrby`, `mget`, `mset` |
+| keys | `del`, `unlink`, `exists`, `expire`, `pexpire`, `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename` |
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop` |
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
-| scanning | `scan(cursor, { match, count, type })`, `scanAll(...)` |
+| scanning | `scan`, `scanAll` |
+| transactions | `multi`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
+| pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
+| scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
 
-A sorted-set range with scores answers `ScoredMember` values (`member`,
-`score`); without, the member strings in rank order.
+## Connections
+
+```tandem
+const pool = new Pool("redis://127.0.0.1:6379", 4);
+const value = await pool.withClient(async (conn) => conn.call(["GET", "k"]));
+pool.close();
+```
+
+The pool reuses an idle connection, pings one that sat idle past `idleTimeout`
+before handing it out again, and replaces a connection the server closed. A
+command cut in flight raises `RedisConnectionError` to the caller and is never
+retried behind its back.
 
 ## Status
 
-Built in units, each one a pull request. This table is the record of what has
-landed.
+Built in units, each one a pull request.
 
 | Unit | What it adds | State |
 |---|---|---|
-| 1 | the RESP codec: parse every reply type, write frames, UTF-8 and bytes | open |
-| 2 | the connection: connect, AUTH, HELLO 3, deadlines, pipelining, push | open |
-| 3 | the pool: acquire, health check, reconnect that never retries silently | open |
-| 4 | the client: strings and keys | open |
+| 1 | the RESP codec | open |
+| 2 | the connection | open |
+| 3 | the pool | open |
+| 4 | strings and keys | open |
 | 5 | hashes, lists, sets, sorted sets | open |
-| 6 | SCAN with a cursor that terminates | open |
-| 7 | the surface pass: `connect(url)`, examples that compile | open |
-| 8 | MULTI / EXEC / DISCARD | next |
-| 9 | pub/sub on its own connection | |
-| 10 | EVAL and EVALSHA | |
-| 11 | documentation, examples, the proof run | |
+| 6 | SCAN | open |
+| 7 | the surface pass: `connect(url)`, this README, `examples/tour.tdm` | open |
+| 8 | the proof run against a real server | next |
 
 ## Use it
 
@@ -89,7 +187,7 @@ deps  = []
 ```
 
 ```
-tandem run examples/get-set.tdm -- redis://127.0.0.1:6379
+tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 ```
 
 ## Test it
@@ -99,8 +197,4 @@ tandem run examples/get-set.tdm -- redis://127.0.0.1:6379
 REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
 
-The integration cases need a live Redis and are skipped without
-`REDIS_HOST`. They are the ones that prove the client against a real server:
-pipelined writes in the tens of thousands, a scan over a hundred thousand
-keys, pub/sub while another connection runs commands, a transaction that fails
-without rolling anything back, and a server killed mid-command.
+The integration cases need a live Redis and are skipped without `REDIS_HOST`.

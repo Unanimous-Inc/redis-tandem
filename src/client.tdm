@@ -13,6 +13,7 @@
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
 import { Reply } from "./resp.tdm";
+import { RedisReplyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
 
@@ -60,14 +61,16 @@ export class ScanPage {
 
 export class Client {
   conn: Connection;
+  options: ConnectOptions = {};
 
-  constructor(conn: Connection) {
+  constructor(conn: Connection, options: ConnectOptions = {}) {
     this.conn = conn;
+    this.options = options;
   }
 
   static async open(options: ConnectOptions = {}): Client {
     const conn = await connectConnection(options);
-    return new Client(conn);
+    return new Client(conn, options);
   }
 
   driver(): string {
@@ -567,6 +570,75 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // ---- transactions -------------------------------------------------------
+
+  // MULTI, then commands on the transaction, then EXEC. A command that fails
+  // while the transaction runs does not roll the others back: Redis keeps what
+  // succeeded, and the failure is the entry at that position in the answer.
+  async multi(): Transaction {
+    await this.conn.call(["MULTI"]);
+    return new Transaction(this.conn);
+  }
+
+  // ---- pub/sub ------------------------------------------------------------
+
+  // Publish a message to a channel. Happy subscribers receive it on their own
+  // connection.
+  async publish(channel: string, message: Value): number {
+    const r = await this.call(["PUBLISH", channel, message]);
+    const n = asNumber(r, "PUBLISH");
+    return n === null ? 0 : n;
+  }
+
+  // Subscribe on a connection of its own, so commands on this client keep
+  // running while messages arrive. The handler is called with the channel and
+  // the message as each one lands; without a handler they are queued on the
+  // subscription.
+  async subscribe(channels: string[], handler: any = null): Subscription {
+    const o: ConnectOptions = {};
+    o.host = this.options.host;
+    o.port = this.options.port;
+    o.username = this.options.username;
+    o.password = this.options.password;
+    o.db = this.options.db;
+    o.protocol = this.options.protocol;
+    o.timeout = this.options.timeout;
+    const conn = await connectConnection(o);
+    conn.timeout = 0;
+    conn.capturePush = true;
+    const sub = new Subscription(conn, handler);
+    await sub.start(channels);
+    return sub;
+  }
+
+  // ---- scripting ----------------------------------------------------------
+
+  // Run a Lua script server-side. Keys go in KEYS and arguments in ARGV, so
+  // the script never sees a value pasted into its text.
+  async eval(script: string, keys: string[] = [], args: any[] = []): any {
+    const cmd: any[] = ["EVAL", script, String(keys.length)];
+    for (let i = 0; i < keys.length; i++) cmd.push(keys[i]);
+    for (let i = 0; i < args.length; i++) cmd.push(args[i]);
+    const r = await this.conn.call(cmd as Value[]);
+    return untyped(r);
+  }
+
+  // The same script by the sha SCRIPT LOAD answered, with the script text sent
+  // only when the server says it has never seen the sha.
+  async evalsha(sha: string, keys: string[] = [], args: any[] = []): any {
+    const cmd: any[] = ["EVALSHA", sha, String(keys.length)];
+    for (let i = 0; i < keys.length; i++) cmd.push(keys[i]);
+    for (let i = 0; i < args.length; i++) cmd.push(args[i]);
+    const r = await this.conn.call(cmd as Value[]);
+    return untyped(r);
+  }
+
+  async scriptLoad(script: string): string {
+    const r = await this.call(["SCRIPT", "LOAD", script]);
+    const s = asString(r, "SCRIPT");
+    return s === null ? "" : s;
+  }
+
   // ---- scanning -----------------------------------------------------------
 
   // One page of a SCAN. The cursor that comes back is the one to pass next;
@@ -650,6 +722,167 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
     out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
   }
   return out;
+}
+
+// An open MULTI. Commands are queued by Redis and run together when exec() is
+// called; discard() throws the queue away.
+export class Transaction {
+  conn: Connection;
+
+  constructor(conn: Connection) {
+    this.conn = conn;
+  }
+
+  async add(args: any[]): void {
+    await this.conn.call(args as Value[]);
+  }
+
+  async set(key: string, value: Value, options: SetOptions = {}): void {
+    const args: any[] = ["SET", key, value];
+    if (options.nx === true) args.push("NX");
+    if (options.xx === true) args.push("XX");
+    if (options.ex !== undefined) {
+      args.push("EX");
+      args.push(String(options.ex));
+    }
+    if (options.px !== undefined) {
+      args.push("PX");
+      args.push(String(options.px));
+    }
+    if (options.keepttl === true) args.push("KEEPTTL");
+    await this.add(args);
+  }
+
+  async get(key: string): void {
+    await this.add(["GET", key]);
+  }
+
+  async incr(key: string): void {
+    await this.add(["INCR", key]);
+  }
+
+  async hset(key: string, field: string, value: Value): void {
+    await this.add(["HSET", key, field, value]);
+  }
+
+  async del(...keys: string[]): void {
+    const args: any[] = ["DEL"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    await this.add(args);
+  }
+
+  // EXEC: one answer per queued command, in order. A command Redis refused at
+  // run time is a RedisReplyError at its own position; the commands that
+  // succeeded stay applied.
+  async exec(): any[] {
+    const r = await this.conn.call(["EXEC"]);
+    if (r.kind === "null") return [];
+    const items = asArray(r, "EXEC");
+    const out: any[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.isError()) {
+        out.push(new RedisReplyError(item.text, "EXEC"));
+      } else {
+        out.push(untyped(item));
+      }
+    }
+    return out;
+  }
+
+  async discard(): void {
+    await this.conn.call(["DISCARD"]);
+  }
+}
+
+// A subscription lives on its own connection. `start` waits for the server to
+// confirm every channel before returning, so a publisher that starts right
+// after has somewhere to land.
+export class Subscription {
+  conn: Connection;
+  handler: any;
+  closed: boolean = false;
+  channels: string[] = [];
+  received: any[] = [];
+  delivered: number = 0;
+
+  constructor(conn: Connection, handler: any = null) {
+    this.conn = conn;
+    this.handler = handler;
+  }
+
+  async start(channels: string[]): void {
+    const args: any[] = ["SUBSCRIBE"];
+    for (let i = 0; i < channels.length; i++) args.push(channels[i]);
+    this.conn.write(args as Value[]);
+    this.channels = channels;
+    let confirmed = 0;
+    while (confirmed < channels.length) {
+      const r = await this.conn.readReply("SUBSCRIBE", false);
+      const kind = pubsubKind(r);
+      if (kind === "subscribe") {
+        confirmed++;
+        continue;
+      }
+      this.deliver(r);
+    }
+    this.listen();
+  }
+
+  private async listen(): void {
+    while (!this.closed && !this.conn.isClosed()) {
+      try {
+        const r = await this.conn.readReply("SUBSCRIBE", false);
+        this.deliver(r);
+      } catch (e) {
+        this.closed = true;
+        return;
+      }
+    }
+  }
+
+  private deliver(r: Reply): void {
+    const kind = pubsubKind(r);
+    const items = asArray(r, "SUBSCRIBE");
+    if (kind === "message") {
+      const ch = asString(items[1], "SUBSCRIBE");
+      const msg = asString(items[2], "SUBSCRIBE");
+      this.delivered++;
+      this.received.push({ channel: ch, message: msg });
+      const h: any = this.handler;
+      if (h !== null) h(ch === null ? "" : ch, msg === null ? "" : msg);
+      return;
+    }
+    if (kind === "pmessage") {
+      const ch = asString(items[2], "SUBSCRIBE");
+      const msg = asString(items[3], "SUBSCRIBE");
+      this.delivered++;
+      this.received.push({ channel: ch, message: msg });
+      const h: any = this.handler;
+      if (h !== null) h(ch === null ? "" : ch, msg === null ? "" : msg);
+      return;
+    }
+  }
+
+  async unsubscribe(channels: string[] = []): void {
+    const args: any[] = ["UNSUBSCRIBE"];
+    for (let i = 0; i < channels.length; i++) args.push(channels[i]);
+    this.conn.write(args as Value[]);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.conn.close();
+  }
+}
+
+// What a pub/sub reply is: a message, a pattern message, or a confirmation.
+// RESP2 sends these as arrays and RESP3 as pushes; both carry the word first.
+fn pubsubKind(r: Reply): string {
+  if (r.kind !== "array" && r.kind !== "push") return "";
+  if (r.items.length === 0) return "";
+  const s = asString(r.items[0], "");
+  return s === null ? "" : s;
 }
 
 // `connect` is the door: a Redis URL in, a client ready for commands out.
