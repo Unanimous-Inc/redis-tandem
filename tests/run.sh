@@ -37,7 +37,7 @@ run_dir() {
       continue
     fi
     local out
-    if out=$(cd "$root" && "$tandem" run "$case" 2>&1); then
+    if out=$(cd "$root" && timeout "${CASE_TIMEOUT:-120}" "$tandem" run "$case" 2>&1); then
       if printf '%s' "$out" | grep -q "$name ok"; then
         pass=$((pass + 1))
         printf 'ok   %s\n' "$name"
