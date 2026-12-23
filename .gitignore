@@ -1,0 +1,5 @@
+.capy-managed.json
+*.o
+*.ll
+*.bc
+/tmp/

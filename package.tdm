@@ -1,0 +1,5 @@
+# The redis package manifest: a Redis client written in Tandem.
+# `tandem run <dir>` and `tandem build <dir>` use the entry module below.
+name  = "redis"
+entry = "src/main.tdm"
+deps  = []
