@@ -1,0 +1,46 @@
+// A server that accepts and never answers becomes a RedisTimeoutError inside
+// the deadline, not a hang and not a dead program.
+
+import { connect, RedisTimeoutError, RedisError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  // Read the command and answer nothing at all.
+  peer.command();
+  await delay(600);
+  peer.close();
+})();
+
+const client = await connect({ port: srv.port, timeout: 150 });
+const started = Date.now();
+try {
+  await client.call(["GET", "slow"]);
+  assert(false, "a silent server did not raise");
+} catch (e) {
+  const took = Date.now() - started;
+  assert(e is RedisTimeoutError, "the failure was not a RedisTimeoutError: " + String(e));
+  assert(e is RedisError, "a timeout is not a RedisError");
+  assert(e is RedisTimeoutError ? e.connectionUsable === false : true, "a timed-out connection was called usable");
+  assert(took >= 100, "the timeout fired after only " + took + " ms");
+  assert(took < 1000, "the timeout took " + took + " ms for a 150 ms deadline");
+}
+
+// The socket was shut down to release the reader, so every later call says so
+// rather than reading the next reply's bytes into an old command.
+assert(client.isClosed(), "a timed-out connection is not closed");
+
+try {
+  await client.call(["PING"]);
+  assert(false, "a closed connection answered");
+} catch (e) {
+  assert(e is RedisError, "the closed-connection error was not a RedisError");
+  assert(!(e is RedisTimeoutError), "the closed-connection error was a timeout");
+}
+
+client.close();
+srv.close();
+await serving;
+println("0005-timeout-is-typed ok");
