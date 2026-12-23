@@ -1,0 +1,52 @@
+// SCAN walks a keyspace to a cursor of "0" and every key is seen once.
+
+import { connect } from "../../src/main.tdm";
+import { redisOptions, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0103");
+const c = await connect(redisOptions());
+
+// A clean slate for the prefix, so the count is this case's own.
+const old = await c.scanAll({ match: p + "*", count: 500 });
+for (let i = 0; i < old.length; i++) await c.del(old[i]);
+
+const count = 1200;
+for (let start = 0; start < count; start += 100) {
+  const batch: any[][] = [];
+  for (let i = start; i < start + 100 && i < count; i++) {
+    batch.push(["SET", p + "key:" + String(i), "v"]);
+  }
+  await c.pipeline(batch);
+}
+
+// A MATCH that only the case's keys answer.
+const keys = await c.scanAll({ match: p + "*", count: 50 });
+assert(keys.length === count, "scanAll returned " + keys.length + " of " + count + " keys");
+const seen = new Map();
+for (let i = 0; i < keys.length; i++) {
+  const k = keys[i];
+  assert(!seen.has(k), "a key was returned twice: " + k);
+  seen.set(k, true);
+  assert(k.startsWith(p), "a key outside the match came back: " + k);
+}
+for (let i = 0; i < count; i++) {
+  assert(seen.has(p + "key:" + String(i)), "key " + i + " was never returned");
+}
+
+// A single page reports a cursor to continue from, and a scan of a prefix with
+// no keys still terminates.
+const page = await c.scan("0", { match: p + "key:*", count: 10 });
+assert(page.keys.length > 0, "a page of a full keyspace was empty");
+assert(page.cursor !== "", "a page came back without a cursor");
+const none = await c.scanAll({ match: p + "nothing-here:*" });
+assert(none.length === 0, "a match with no keys returned " + none.length);
+
+// TYPE filters the walk: all of these are strings.
+const strings = await c.scanAll({ match: p + "*", type: "string", count: 200 });
+assert(strings.length === count, "type-filtered scan returned " + strings.length);
+const hashes = await c.scanAll({ match: p + "*", type: "hash" });
+assert(hashes.length === 0, "a hash showed up in a string keyspace");
+
+for (let i = 0; i < count; i++) await c.del(p + "key:" + String(i));
+c.close();
+println("0103-scan-walks-a-keyspace ok");

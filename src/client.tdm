@@ -37,11 +37,24 @@ export interface SetOptions {
   keepttl?: boolean;
 }
 
+export interface ScanOptions {
+  match?: string;
+  count?: number;
+  type?: string;
+}
+
 export interface ExpireOptions {
   nx?: boolean;
   xx?: boolean;
   gt?: boolean;
   lt?: boolean;
+}
+
+// One page of a SCAN: the cursor to ask with next, and the keys this page
+// carried. The cursor is opaque text; "0" is where every scan starts and ends.
+export class ScanPage {
+  cursor: string = "0";
+  keys: string[] = [];
 }
 
 export class Client {
@@ -539,6 +552,64 @@ export class Client {
     const r = await this.call(["ZCOUNT", key, min, max]);
     const n = asNumber(r, "ZCOUNT");
     return n === null ? 0 : n;
+  }
+
+  // ---- scanning -----------------------------------------------------------
+
+  // One page of a SCAN. The cursor that comes back is the one to pass next;
+  // when it is "0" the scan is done.
+  async scan(cursor: string, options: ScanOptions = {}): ScanPage {
+    const args: any[] = ["SCAN", cursor];
+    if (options.match !== undefined) {
+      args.push("MATCH");
+      args.push(options.match);
+    }
+    if (options.count !== undefined) {
+      args.push("COUNT");
+      args.push(String(options.count));
+    }
+    if (options.type !== undefined) {
+      args.push("TYPE");
+      args.push(options.type);
+    }
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "SCAN");
+    const page = new ScanPage();
+    const next = asString(items[0], "SCAN");
+    page.cursor = next === null ? "0" : next;
+    const keys: string[] = [];
+    if (items.length > 1) {
+      const body = asArray(items[1], "SCAN");
+      for (let i = 0; i < body.length; i++) {
+        const k = asString(body[i], "SCAN");
+        if (k !== null) keys.push(k);
+      }
+    }
+    page.keys = keys;
+    return page;
+  }
+
+  // Every key the cursor walks over, each once. Redis may hand the same key
+  // back on two pages while the keyspace changes underneath; the walk is
+  // deduplicated so a caller counting keys is not counting a key twice.
+  async scanAll(options: ScanOptions = {}): string[] {
+    const seen = new Map();
+    const out: string[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.scan(cursor, options);
+      for (let i = 0; i < page.keys.length; i++) {
+        const k = page.keys[i];
+        if (!seen.has(k)) {
+          seen.set(k, true);
+          out.push(k);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
   }
 }
 
