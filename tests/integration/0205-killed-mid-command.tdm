@@ -1,0 +1,43 @@
+// The server closes a connection in the middle of a blocking command: the
+// caller gets a typed error inside its timeout, not a hang.
+
+import { connect, RedisConnectionError, RedisError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+import { asNumber } from "../../src/main.tdm";
+
+const p = prefix("0205:");
+const victim = await connect(redisUrl(), 4000);
+const killer = await connect(redisUrl());
+
+const idReply = await victim.call(["CLIENT", "ID"]);
+const id = asNumber(idReply, "CLIENT ID");
+assert(id !== null && id > 0, "the connection did not report its id");
+
+const started = Date.now();
+try {
+  // Nothing is in this list, so the server holds the command open.
+  await victim.call(["BLPOP", p + "empty", "10"]);
+  assert(false, "a killed command answered");
+} catch (e) {
+  const took = Date.now() - started;
+  assert(e is RedisError, "the failure was not a RedisError: " + String(e));
+  assert(e is RedisConnectionError, "the killed connection was not a RedisConnectionError: " + String(e));
+  assert(e is RedisConnectionError ? e.connectionUsable === false : true, "a killed connection was called usable");
+  assert(took < 3500, "the error arrived after " + took + " ms for a 4000 ms timeout");
+  println("killed mid-command: caught in", took, "ms");
+}
+
+assert(victim.isClosed(), "the killed connection did not notice it was dead");
+try {
+  await victim.call(["PING"]);
+  assert(false, "a dead connection answered");
+} catch (e) {
+  assert(e is RedisConnectionError, "the later call raised " + String(e));
+}
+
+victim.close();
+// The killer is healthy: the failure was one connection, not the server.
+assert(await killer.ping() === "PONG");
+assert(await killer.del(p + "empty") === 0);
+killer.close();
+println("0205-killed-mid-command ok");
