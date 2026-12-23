@@ -24,6 +24,7 @@ import {
   asArray,
   asStrings,
   asNumbers,
+  asObject,
   untyped } from "./reply.tdm";
 
 export interface SetOptions {
@@ -292,10 +293,283 @@ export class Client {
     const r = await this.call(["RENAMENX", key, to]);
     return asNumber(r, "RENAMENX") === 1;
   }
+
+  // ---- hashes -------------------------------------------------------------
+
+  async hset(key: string, field: string, value: Value): number {
+    const r = await this.call(["HSET", key, field, value]);
+    return asNumber(r, "HSET") === 1 ? 1 : 0;
+  }
+
+  // Every field of one hash in one command: an object's fields become fields.
+  async hsetmap(key: string, values: any): number {
+    const args: any[] = ["HSET", key];
+    const fields = Object.keys(values);
+    for (let i = 0; i < fields.length; i++) {
+      args.push(fields[i]);
+      args.push(values[fields[i]]);
+    }
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "HSET");
+    return n === null ? 0 : n;
+  }
+
+  async hget(key: string, field: string): string | null {
+    const r = await this.call(["HGET", key, field]);
+    return asString(r, "HGET");
+  }
+
+  async hmget(key: string, fields: string[]): any[] {
+    const args: any[] = ["HMGET", key];
+    for (let i = 0; i < fields.length; i++) args.push(fields[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "HMGET");
+    const out: any[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asString(items[i], "HMGET"));
+    return out;
+  }
+
+  async hgetall(key: string): any {
+    const r = await this.call(["HGETALL", key]);
+    return asObject(r, "HGETALL");
+  }
+
+  async hdel(key: string, ...fields: string[]): number {
+    const args: any[] = ["HDEL", key];
+    for (let i = 0; i < fields.length; i++) args.push(fields[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "HDEL");
+    return n === null ? 0 : n;
+  }
+
+  async hexists(key: string, field: string): boolean {
+    const r = await this.call(["HEXISTS", key, field]);
+    return asNumber(r, "HEXISTS") === 1;
+  }
+
+  async hincrby(key: string, field: string, delta: number): number {
+    const r = await this.call(["HINCRBY", key, field, String(delta)]);
+    const n = asNumber(r, "HINCRBY");
+    return n === null ? 0 : n;
+  }
+
+  async hkeys(key: string): string[] {
+    const r = await this.call(["HKEYS", key]);
+    return asStrings(r, "HKEYS");
+  }
+
+  async hvals(key: string): string[] {
+    const r = await this.call(["HVALS", key]);
+    return asStrings(r, "HVALS");
+  }
+
+  async hlen(key: string): number {
+    const r = await this.call(["HLEN", key]);
+    const n = asNumber(r, "HLEN");
+    return n === null ? 0 : n;
+  }
+
+  // ---- lists --------------------------------------------------------------
+
+  async lpush(key: string, ...values: Value[]): number {
+    const args: any[] = ["LPUSH", key];
+    for (let i = 0; i < values.length; i++) args.push(values[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "LPUSH");
+    return n === null ? 0 : n;
+  }
+
+  async rpush(key: string, ...values: Value[]): number {
+    const args: any[] = ["RPUSH", key];
+    for (let i = 0; i < values.length; i++) args.push(values[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "RPUSH");
+    return n === null ? 0 : n;
+  }
+
+  async lpop(key: string): string | null {
+    const r = await this.call(["LPOP", key]);
+    return asString(r, "LPOP");
+  }
+
+  async rpop(key: string): string | null {
+    const r = await this.call(["RPOP", key]);
+    return asString(r, "RPOP");
+  }
+
+  async lrange(key: string, start: number, stop: number): string[] {
+    const r = await this.call(["LRANGE", key, String(start), String(stop)]);
+    return asStrings(r, "LRANGE");
+  }
+
+  async llen(key: string): number {
+    const r = await this.call(["LLEN", key]);
+    const n = asNumber(r, "LLEN");
+    return n === null ? 0 : n;
+  }
+
+  async lindex(key: string, index: number): string | null {
+    const r = await this.call(["LINDEX", key, String(index)]);
+    return asString(r, "LINDEX");
+  }
+
+  async lset(key: string, index: number, value: Value): boolean {
+    const r = await this.call(["LSET", key, String(index), value]);
+    return asString(r, "LSET") === "OK";
+  }
+
+  async lrem(key: string, count: number, value: Value): number {
+    const r = await this.call(["LREM", key, String(count), value]);
+    const n = asNumber(r, "LREM");
+    return n === null ? 0 : n;
+  }
+
+  async ltrim(key: string, start: number, stop: number): boolean {
+    const r = await this.call(["LTRIM", key, String(start), String(stop)]);
+    return asString(r, "LTRIM") === "OK";
+  }
+
+  // ---- sets ---------------------------------------------------------------
+
+  async sadd(key: string, ...members: Value[]): number {
+    const args: any[] = ["SADD", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "SADD");
+    return n === null ? 0 : n;
+  }
+
+  async srem(key: string, ...members: Value[]): number {
+    const args: any[] = ["SREM", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "SREM");
+    return n === null ? 0 : n;
+  }
+
+  async smembers(key: string): string[] {
+    const r = await this.call(["SMEMBERS", key]);
+    return asStrings(r, "SMEMBERS");
+  }
+
+  async sismember(key: string, member: Value): boolean {
+    const r = await this.call(["SISMEMBER", key, member]);
+    return asNumber(r, "SISMEMBER") === 1;
+  }
+
+  async scard(key: string): number {
+    const r = await this.call(["SCARD", key]);
+    const n = asNumber(r, "SCARD");
+    return n === null ? 0 : n;
+  }
+
+  async spop(key: string): string | null {
+    const r = await this.call(["SPOP", key]);
+    return asString(r, "SPOP");
+  }
+
+  // ---- sorted sets --------------------------------------------------------
+
+  async zadd(key: string, score: number, member: Value): boolean {
+    const r = await this.call(["ZADD", key, String(score), member]);
+    return asNumber(r, "ZADD") === 1;
+  }
+
+  async zrem(key: string, ...members: Value[]): number {
+    const args: any[] = ["ZREM", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "ZREM");
+    return n === null ? 0 : n;
+  }
+
+  async zscore(key: string, member: Value): number | null {
+    const r = await this.call(["ZSCORE", key, member]);
+    const s = asString(r, "ZSCORE");
+    if (s === null) return null;
+    return Number(s);
+  }
+
+  async zcard(key: string): number {
+    const r = await this.call(["ZCARD", key]);
+    const n = asNumber(r, "ZCARD");
+    return n === null ? 0 : n;
+  }
+
+  async zrank(key: string, member: Value): number | null {
+    const r = await this.call(["ZRANK", key, member]);
+    return asNumber(r, "ZRANK");
+  }
+
+  async zrevrank(key: string, member: Value): number | null {
+    const r = await this.call(["ZREVRANK", key, member]);
+    return asNumber(r, "ZREVRANK");
+  }
+
+  async zincrby(key: string, delta: number, member: Value): number {
+    const r = await this.call(["ZINCRBY", key, String(delta), member]);
+    const n = asNumber(r, "ZINCRBY");
+    return n === null ? 0 : n;
+  }
+
+  // Members in rank order, with scores when asked for: `zrange(key, 0, -1)` is
+  // the whole set, `zrange(key, 0, -1, true)` carries the scores beside them.
+  async zrange(key: string, start: number, stop: number, withScores: boolean = false): any[] {
+    const args: any[] = ["ZRANGE", key, String(start), String(stop)];
+    if (withScores) args.push("WITHSCORES");
+    const r = await this.conn.call(args as Value[]);
+    return scoredList(r, "ZRANGE", withScores);
+  }
+
+  async zrevrange(key: string, start: number, stop: number, withScores: boolean = false): any[] {
+    const args: any[] = ["ZREVRANGE", key, String(start), String(stop)];
+    if (withScores) args.push("WITHSCORES");
+    const r = await this.conn.call(args as Value[]);
+    return scoredList(r, "ZREVRANGE", withScores);
+  }
+
+  async zrangebyscore(key: string, min: string, max: string, withScores: boolean = false): any[] {
+    const args: any[] = ["ZRANGEBYSCORE", key, min, max];
+    if (withScores) args.push("WITHSCORES");
+    const r = await this.conn.call(args as Value[]);
+    return scoredList(r, "ZRANGEBYSCORE", withScores);
+  }
+
+  async zcount(key: string, min: string, max: string): number {
+    const r = await this.call(["ZCOUNT", key, min, max]);
+    const n = asNumber(r, "ZCOUNT");
+    return n === null ? 0 : n;
+  }
 }
 
 // `connect` is the door a program uses: it opens a connection, runs the
 // handshake, and answers a client ready for commands.
+// A member and its score, the shape zrange(..., true) answers.
+export class ScoredMember {
+  member: string = "";
+  score: number = 0;
+
+  constructor(member: string = "", score: number = 0) {
+    this.member = member;
+    this.score = score;
+  }
+}
+
+fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
+  const items = asArray(reply, command);
+  const out: any[] = [];
+  if (!withScores) {
+    for (let i = 0; i < items.length; i++) out.push(asString(items[i], command));
+    return out;
+  }
+  for (let i = 0; i + 1 < items.length; i += 2) {
+    const m = asString(items[i], command);
+    const s = asString(items[i + 1], command);
+    out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+  }
+  return out;
+}
+
 export async fn connect(options: ConnectOptions = {}): Client {
   return await Client.open(options);
 }
