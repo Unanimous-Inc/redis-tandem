@@ -24,6 +24,24 @@ export {
 export { bytesOf, utf8Decode, utf8Encode, lengthOf, bytesEqual, describeValue } from "./values.tdm";
 
 export {
+  Connection,
+  ConnectOptions,
+  connect,
+  closedError,
+  commandName } from "./conn.tdm";
+
+export {
+  asString,
+  asBytes,
+  asNumber,
+  asBoolean,
+  asArray,
+  asStrings,
+  asNumbers,
+  asObject,
+  untyped } from "./reply.tdm";
+
+export {
   Reply,
   Parser,
   encode,

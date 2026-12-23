@@ -1,0 +1,144 @@
+// Reading a reply as the value it carries.
+//
+// The parser answers a tagged `Reply`; a program wants a string, a number, a
+// list or nothing at all. Every door here takes the reply and answers the
+// value, or throws the refusal if the server sent one — so a helper is safe to
+// use on a reply that came back from anywhere.
+
+import { RedisProtocolError, replyError } from "./errors.tdm";
+import {
+  Reply,
+  SIMPLE,
+  INTEGER,
+  BULK,
+  ARRAY,
+  NULL,
+  MAP,
+  SET,
+  DOUBLE,
+  BOOLEAN,
+  BIGNUM,
+  VERBATIM,
+  BLOBERROR } from "./resp.tdm";
+import { utf8Decode } from "./values.tdm";
+
+export fn asString(reply: Reply, command: string = ""): string | null {
+  if (reply.isError()) throw replyError(reply.text, command);
+  if (reply.kind === NULL) return null;
+  if (reply.kind === BULK) return utf8Decode(reply.bytes);
+  if (reply.kind === SIMPLE || reply.kind === VERBATIM || reply.kind === BIGNUM || reply.kind === DOUBLE) {
+    return reply.text;
+  }
+  if (reply.kind === INTEGER) return String(reply.num);
+  throw new RedisProtocolError("a " + reply.kind + " reply is not a string", command);
+}
+
+export fn asBytes(reply: Reply, command: string = ""): number[] | null {
+  if (reply.isError()) throw replyError(reply.text, command);
+  if (reply.kind === NULL) return null;
+  if (reply.kind === BULK || reply.kind === BLOBERROR) return reply.bytes;
+  const s = asString(reply, command);
+  if (s === null) return null;
+  return utf8EncodeInline(s);
+}
+
+export fn asNumber(reply: Reply, command: string = ""): number | null {
+  if (reply.isError()) throw replyError(reply.text, command);
+  if (reply.kind === NULL) return null;
+  if (reply.kind === INTEGER || reply.kind === DOUBLE) return reply.num;
+  if (reply.kind === BOOLEAN) return reply.flag ? 1 : 0;
+  if (reply.kind === BULK || reply.kind === SIMPLE) {
+    const s = reply.kind === BULK ? utf8Decode(reply.bytes) : reply.text;
+    const n = Number(s);
+    if (n !== n) throw new RedisProtocolError("'" + s + "' is not a number", command);
+    return n;
+  }
+  throw new RedisProtocolError("a " + reply.kind + " reply is not a number", command);
+}
+
+export fn asBoolean(reply: Reply, command: string = ""): boolean {
+  if (reply.isError()) throw replyError(reply.text, command);
+  if (reply.kind === BOOLEAN) return reply.flag;
+  if (reply.kind === INTEGER) return reply.num !== 0;
+  if (reply.kind === NULL) return false;
+  if (reply.kind === SIMPLE) return reply.text === "OK";
+  throw new RedisProtocolError("a " + reply.kind + " reply is not a yes or no", command);
+}
+
+export fn asArray(reply: Reply, command: string = ""): Reply[] {
+  if (reply.isError()) throw replyError(reply.text, command);
+  if (reply.kind === NULL) return [];
+  if (reply.kind === ARRAY || reply.kind === SET) return reply.items;
+  throw new RedisProtocolError("a " + reply.kind + " reply is not a list", command);
+}
+
+export fn asStrings(reply: Reply, command: string = ""): string[] {
+  const items = asArray(reply, command);
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const s = asString(items[i], command);
+    out.push(s === null ? "" : s);
+  }
+  return out;
+}
+
+export fn asNumbers(reply: Reply, command: string = ""): number[] {
+  const items = asArray(reply, command);
+  const out: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const n = asNumber(items[i], command);
+    out.push(n === null ? 0 : n);
+  }
+  return out;
+}
+
+// A map reply as a plain object: `{ field: "value" }`. Redis keys are text, so
+// a field that is not text is decoded the way `asString` decodes one.
+export fn asObject(reply: Reply, command: string = ""): any {
+  if (reply.isError()) throw replyError(reply.text, command);
+  const out: any = {};
+  if (reply.kind === NULL) return out;
+  if (reply.kind !== MAP) throw new RedisProtocolError("a " + reply.kind + " reply is not a map", command);
+  for (let i = 0; i + 1 < reply.items.length; i += 2) {
+    const key = asString(reply.items[i], command);
+    out[key === null ? "" : key] = untyped(reply.items[i + 1]);
+  }
+  return out;
+}
+
+// The generic decode: null, string, number, boolean, list or object.
+export fn untyped(reply: Reply): any {
+  if (reply.isError()) throw replyError(reply.text);
+  if (reply.kind === NULL) return null;
+  if (reply.kind === BULK) return utf8Decode(reply.bytes);
+  if (reply.kind === SIMPLE || reply.kind === VERBATIM || reply.kind === BIGNUM) return reply.text;
+  if (reply.kind === INTEGER || reply.kind === DOUBLE) return reply.num;
+  if (reply.kind === BOOLEAN) return reply.flag;
+  if (reply.kind === MAP) return asObject(reply);
+  const out: any[] = [];
+  for (let i = 0; i < reply.items.length; i++) out.push(untyped(reply.items[i]));
+  return out;
+}
+
+fn utf8EncodeInline(s: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const cp = s.charCodeAt(i);
+    if (cp < 0x80) {
+      out.push(cp);
+    } else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6));
+      out.push(0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      out.push(0xe0 | (cp >> 12));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xf0 | (cp >> 18));
+      out.push(0x80 | ((cp >> 12) & 0x3f));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    }
+  }
+  return out;
+}
