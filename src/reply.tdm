@@ -98,7 +98,10 @@ export fn asObject(reply: Reply, command: string = ""): any {
   if (reply.isError()) throw replyError(reply.text, command);
   const out: any = {};
   if (reply.kind === NULL) return out;
-  if (reply.kind !== MAP) throw new RedisProtocolError("a " + reply.kind + " reply is not a map", command);
+  // RESP3 sends a map as a map; RESP2 sends the same pairs as a flat array.
+  if (reply.kind !== MAP && reply.kind !== ARRAY) {
+    throw new RedisProtocolError("a " + reply.kind + " reply is not a map", command);
+  }
   for (let i = 0; i + 1 < reply.items.length; i += 2) {
     const key = asString(reply.items[i], command);
     out[key === null ? "" : key] = untyped(reply.items[i + 1]);
