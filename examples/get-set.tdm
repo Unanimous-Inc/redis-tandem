@@ -1,0 +1,21 @@
+// The client, the way a program uses it.
+//
+//   tandem run examples/get-set.tdm -- redis://127.0.0.1:6379
+
+import { connect } from "../src/main.tdm";
+
+const url = os.argv.length > 2 ? os.argv[2] : "redis://127.0.0.1:6379";
+const c = await connect(url);
+
+await c.set("greeting", "hello", { ex: 60 });
+println("greeting:", await c.get("greeting"));
+
+await c.hsetmap("ada", { name: "Ada", role: "engineer" });
+println("ada:", await c.hget("ada", "name"));
+
+for (const key of await c.scanAll({ match: "a*", count: 100 })) {
+  println("scanned:", key);
+}
+
+await c.del("greeting", "ada");
+c.close();

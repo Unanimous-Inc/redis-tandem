@@ -18,7 +18,7 @@ const serving = (async (): void => {
   peer.close();
 })();
 
-const client = await connect({ port: srv.port, timeout: 2000 });
+const client = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
 const replies = await client.pipeline([
   ["SET", "a", "1"],
   ["SET", "b", "2"],

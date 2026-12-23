@@ -44,7 +44,7 @@ const serving = (async (): void => {
   }
 })();
 
-const pool = new Pool({ port: srv.port, size: 1, timeout: 1000, idleTimeout: 0 });
+const pool = new Pool("redis://127.0.0.1:" + String(srv.port), 1, 0, 1000);
 
 const a = await pool.acquire();
 const pong = await a.call(["PING"]);
