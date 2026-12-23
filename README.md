@@ -6,7 +6,7 @@ linked: the frames are written by this package, the bytes go out with
 `net.send`, and the replies are parsed here.
 
 ```tandem
-import { connect } from "redis/src/main.tdm";
+import { connect } from "redis";
 
 const c = await connect("redis://127.0.0.1:6379");
 ```
@@ -19,7 +19,9 @@ rather than quietly downgraded because tandem's `net` has no TLS socket.
 ## Every operation
 
 Each block below is a snippet from [`examples/tour.tdm`](examples/tour.tdm),
-which CI compiles with the rest of the package.
+which CI compiles with the rest of the package. (The example files import the
+module by relative path so they compile inside this repository; a program with
+`redis` installed writes the import as `"redis"`.)
 
 ### get and set
 
