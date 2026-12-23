@@ -1,0 +1,58 @@
+// A pub/sub message is delivered on the subscription's own connection while
+// another connection keeps running commands.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0203:");
+const channel = p + "news";
+const publisher = await connect(redisUrl());
+const worker = await connect(redisUrl());
+
+const seen: string[] = [];
+const subscriber = await connect(redisUrl());
+const sub = await subscriber.subscribe([channel], (ch: string, msg: string): void => {
+  seen.push(ch + "=" + msg);
+});
+
+// Another connection runs commands while the subscription waits.
+for (let i = 0; i < 50; i++) {
+  await worker.set(p + "k:" + String(i), String(i));
+}
+assert(await worker.get(p + "k:7") === "7", "the worker's commands did not land");
+
+const receivers = await publisher.publish(channel, "one");
+assert(receivers >= 1, "no subscriber received the first message");
+
+// The worker keeps going between messages.
+const batch: any[][] = [];
+for (let i = 50; i < 150; i++) batch.push(["SET", p + "k:" + String(i), String(i)]);
+await worker.pipeline(batch);
+await publisher.publish(channel, "two");
+await delay(100);
+await publisher.publish(channel, "three");
+await delay(100);
+
+assert(seen.length === 3, "the subscriber saw " + seen.length + " of 3 messages: " + seen.join(","));
+assert(seen[0] === channel + "=one", "first message was " + seen[0]);
+assert(seen[1] === channel + "=two", "second message was " + seen[1]);
+assert(seen[2] === channel + "=three", "third message was " + seen[2]);
+assert(sub.delivered === 3, "the subscription counted " + sub.delivered);
+
+sub.close();
+
+// A second subscriber, with no handler, queues what arrives.
+const queued = await subscriber.subscribe([channel]);
+await publisher.publish(channel, "four");
+await delay(100);
+assert(queued.received.length === 1, "the handler-less subscription queued " + queued.received.length);
+assert(queued.received[0].message === "four");
+queued.close();
+
+// Cleaning up on the publisher is still possible while the subscription lives.
+const leftover = await publisher.scanAll({ match: p + "*", count: 500 });
+if (leftover.length > 0) await publisher.del(...leftover);
+publisher.close();
+worker.close();
+subscriber.close();
+println("0203-pubsub-while-commands-run ok");
