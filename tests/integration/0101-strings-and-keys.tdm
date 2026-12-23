@@ -1,0 +1,70 @@
+// Strings and keys against a real server: set with expiry options, get, del,
+// exists, expire, incr, and a NUL byte that survives the round trip.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { redisOptions, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0101");
+const c = await connect(redisOptions());
+
+await c.del(p + "a", p + "b", p + "n");
+
+assert(await c.get(p + "a") === null, "a missing key was not null");
+
+assert(await c.set(p + "a", "hello"));
+assert(await c.get(p + "a") === "hello");
+assert(await c.exists(p + "a") === 1);
+assert(await c.exists(p + "a", p + "b") === 1);
+
+// NX refuses an existing key and says so without throwing.
+assert(await c.set(p + "a", "other", { nx: true }) === false);
+assert(await c.get(p + "a") === "hello");
+assert(await c.set(p + "b", "fresh", { nx: true }) === true);
+assert(await c.get(p + "b") === "fresh");
+
+// XX only writes an existing key.
+assert(await c.set(p + "missing", "x", { xx: true }) === false);
+assert(await c.set(p + "a", "updated", { xx: true }) === true);
+assert(await c.get(p + "a") === "updated");
+
+// Expiry: the key is there, has a live TTL, and is gone once it lapses.
+assert(await c.set(p + "temp", "soon", { px: 120 }) === true);
+const ttl = await c.ttl(p + "temp");
+assert(ttl >= 0 && ttl <= 2, "ttl was " + ttl);
+await delay(200);
+assert(await c.get(p + "temp") === null, "a key with a 120 ms expiry outlived it");
+
+// EXPIRE on a key that exists, and its refusal on one that does not.
+assert(await c.set(p + "exp", "v") === true);
+assert(await c.expire(p + "exp", 50) === true);
+assert(await c.ttl(p + "exp") > 0);
+assert(await c.expire(p + "nope", 50) === false);
+
+// INCR and its typed refusal on a non-integer.
+await c.del(p + "n");
+assert(await c.incr(p + "n") === 1);
+assert(await c.incrby(p + "n", 4) === 5);
+assert(await c.get(p + "n") === "5");
+assert(await c.set(p + "text", "abc") === true);
+try {
+  await c.incr(p + "text");
+  assert(false, "INCR on a non-integer did not refuse");
+} catch (e) {
+  assert(e is RedisReplyError, "INCR refusal was not a RedisReplyError");
+  assert(e is RedisReplyError ? e.code === "ERR" : false, "INCR refusal code was wrong");
+  assert(e is RedisReplyError ? e.connectionUsable : false, "the connection was called unusable after a refusal");
+}
+
+// A NUL inside a value is a byte like any other.
+const nul = "before\x00after";
+assert(await c.set(p + "nul", nul) === true);
+assert(await c.get(p + "nul") === nul, "a NUL did not survive set/get");
+assert(await c.strlen(p + "nul") === 12, "the length counted wrong");
+
+assert(await c.type(p + "nul") === "string");
+assert(await c.del(p + "a", p + "b") === 2);
+assert(await c.exists(p + "a") === 0);
+
+await c.del(p + "n", p + "text", p + "nul", p + "exp");
+c.close();
+println("0101-strings-and-keys ok");

@@ -1,0 +1,28 @@
+// Where the integration cases find their server: REDIS_HOST and REDIS_PORT, so
+// the same cases run against a Docker service in CI and a local container.
+
+import { ConnectOptions } from "../../src/conn.tdm";
+
+export fn redisHost(): string {
+  const h = os.getenv("REDIS_HOST");
+  return h === undefined || h === "" ? "127.0.0.1" : h;
+}
+
+export fn redisPort(): number {
+  const p = os.getenv("REDIS_PORT");
+  return p === undefined || p === "" ? 6379 : Number(p);
+}
+
+export fn redisOptions(): ConnectOptions {
+  const o: ConnectOptions = {};
+  o.host = redisHost();
+  o.port = redisPort();
+  o.timeout = 5000;
+  return o;
+}
+
+// A key prefix unique to one case, so two cases sharing a server do not see
+// each other's keys and a failed run leaves nothing that changes the next.
+export fn prefix(caseName: string): string {
+  return "tandem:" + caseName + ":";
+}

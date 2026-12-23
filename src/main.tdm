@@ -26,9 +26,11 @@ export { bytesOf, utf8Decode, utf8Encode, lengthOf, bytesEqual, describeValue } 
 export {
   Connection,
   ConnectOptions,
-  connect,
+  connect as connectRaw,
   closedError,
   commandName } from "./conn.tdm";
+
+export { Client, SetOptions, ExpireOptions, connect } from "./client.tdm";
 
 export { Pool, PoolOptions } from "./pool.tdm";
 
