@@ -16,6 +16,7 @@ export class Wire {
 
   private fill(): void {
     const chunk = net.recvBytes(this.fd, 4096);
+    if (chunk.length === 0) throw new Error("eof");
     for (let i = 0; i < chunk.length; i++) this.buf.push(chunk[i]);
   }
 
