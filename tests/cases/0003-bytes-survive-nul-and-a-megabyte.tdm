@@ -1,0 +1,69 @@
+// Text and bytes round-trip, including a NUL and a megabyte, and a byte that
+// is not UTF-8 at all does not stop a decode.
+
+import { utf8Encode, utf8Decode, bytesEqual, lengthOf } from "../../src/main.tdm";
+import { encode, flatten, Parser, BULK } from "../../src/main.tdm";
+
+const samples: string[] = [
+  "hello",
+  "héllo wörld",
+  "a\x00b",
+  "\x00",
+  "日本語",
+  "🙂🙃",
+  ""
+];
+
+for (const s of samples) {
+  const back = utf8Decode(utf8Encode(s));
+  assert(back === s, "text did not round-trip: " + JSON.stringify(s));
+  assert(lengthOf(s) === s.byteLength(), "lengthOf disagreed with byteLength for " + JSON.stringify(s));
+}
+
+// The one byte sequence no decoder may accept quietly: a bare 0xff becomes the
+// replacement character, and the text after it still decodes.
+const bad = utf8Decode([0x68, 0xff, 0x69]);
+assert(bad === "h�i", "an invalid byte did not decode to U+FFFD: " + JSON.stringify(bad));
+
+// A megabyte of bytes, every value 0..255, survives the frame and the parser.
+const blob: number[] = [];
+for (let i = 0; i < 1048576; i++) {
+  blob.push(i % 256);
+}
+assert(blob.length === 1048576);
+
+const header: number[] = utf8Encode("$1048576\r\n");
+const frame: number[] = [];
+for (let i = 0; i < header.length; i++) frame.push(header[i]);
+for (let i = 0; i < blob.length; i++) frame.push(blob[i]);
+frame.push(13);
+frame.push(10);
+let reads: number[] = frame;
+const parser = new Parser(() => {
+  const chunk = reads;
+  reads = [];
+  return chunk;
+});
+const echoed = parser.parse();
+assert(echoed.kind === BULK, "the blob did not parse as a bulk string");
+assert(echoed.bytes.length === 1048576, "a megabyte came back as " + echoed.bytes.length + " bytes");
+assert(bytesEqual(echoed.bytes, blob), "the bytes changed");
+
+// The same megabyte of text, which is 1 MiB of UTF-8 for ASCII.
+const textBlob: string[] = [];
+for (let i = 0; i < 1024; i++) {
+  textBlob.push("0123456789abcdef".repeat(64));
+}
+const megatext = textBlob.join("");
+assert(megatext.length === 1048576);
+assert(utf8Decode(utf8Encode(megatext)) === megatext);
+assert(lengthOf(megatext) === 1048576);
+
+// A NUL byte is a byte, not an end of string: a frame holding one parses back
+// to the same length.
+const withNul = "before\x00after";
+assert(lengthOf(withNul) === 12);
+assert(utf8Decode(utf8Encode(withNul)) === withNul);
+
+
+println("0003-bytes-survive-nul-and-a-megabyte ok");

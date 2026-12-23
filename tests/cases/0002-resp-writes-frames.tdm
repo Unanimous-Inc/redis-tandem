@@ -1,0 +1,53 @@
+// A command is written as RESP frames: text stays text, bytes are copied, and
+// the length a bulk string announces is its byte count rather than its number
+// of code points.
+
+import { encode, flatten } from "../../src/main.tdm";
+import { utf8Encode, utf8Decode } from "../../src/values.tdm";
+
+fn text(chunks: any[]): string {
+  return utf8Decode(flatten(chunks));
+}
+
+const set = encode(["SET", "k", "v"]);
+assert(text(set) === "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n");
+
+// A command of text arguments is one chunk: one write, not one per part.
+assert(set.length === 1, "a text command was not one chunk: " + set.length);
+
+// A number argument is not a redis argument at all: the caller writes the
+// string it means, so nothing is formatted twice.
+const incr = encode(["INCRBY", "hits", "3"]);
+assert(text(incr) === "*3\r\n$6\r\nINCRBY\r\n$4\r\nhits\r\n$1\r\n3\r\n");
+
+// A byte-array argument goes through untouched, and the length is its length.
+const binary = encode(["SET", "blob", [0, 255, 13, 10, 0]]);
+assert(binary.length > 1, "a binary argument was folded into text");
+const bytes = flatten(binary);
+assert(bytes.length === 34, "the frame was " + bytes.length + " bytes");
+// The five value bytes appear in order, and the header in front of them
+// announced five, not the length of whatever they decode to.
+let at = -1;
+for (let i = 0; i + 5 <= bytes.length; i++) {
+  if (bytes[i] === 0 && bytes[i + 1] === 255 && bytes[i + 2] === 13 && bytes[i + 3] === 10 && bytes[i + 4] === 0) {
+    at = i;
+    break;
+  }
+}
+assert(at > 0, "the binary value is not in the frame");
+assert(utf8Decode(bytes.slice(0, at)) === "*3\r\n$3\r\nSET\r\n$4\r\nblob\r\n$5\r\n");
+
+// A string's declared length is its UTF-8 byte count: "é" is two bytes and
+// one code point, and Redis counts bytes.
+const accented = encode(["SET", "k", "é"]);
+assert(text(accented).startsWith("*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$2\r\n"));
+
+// A NUL inside a string is a byte like any other.
+const nul = encode(["SET", "k", "a\x00b"]);
+assert(text(nul).indexOf("$3\r\na\x00b\r\n") > 0);
+
+// An empty value announces zero bytes and then the empty string itself.
+const empty = encode(["SET", "k", ""]);
+assert(text(empty) === "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$0\r\n\r\n");
+
+println("0002-resp-writes-frames ok");

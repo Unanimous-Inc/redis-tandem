@@ -1,0 +1,153 @@
+// Values on the wire.
+//
+// A redis value is a byte string: it can hold a NUL, a compressed image, or
+// text in any encoding, and Redis says nothing about which. Tandem strings are
+// UTF-8, so this module carries both spellings:
+//
+//   string     text, encoded as UTF-8 on the way out and decoded on the way in
+//   number[]   the bytes themselves, 0..255 each, when the payload is not text
+//
+// `bytesOf` answers either one as bytes, and `utf8Decode` turns bytes back into
+// a string. A byte sequence that is not valid UTF-8 decodes with U+FFFD in the
+// place of each bad byte: a reader that wants the original bytes asks for them
+// (every command has a `...Bytes` door) rather than hoping text round-trips.
+
+export type Value = string | number[];
+
+// The UTF-8 bytes of a string, one code point at a time.
+export fn utf8Encode(s: string): number[] {
+  const out: number[] = [];
+  const n = s.length;
+  for (let i = 0; i < n; i++) {
+    const cp = s.charCodeAt(i);
+    if (cp < 0x80) {
+      out.push(cp);
+    } else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6));
+      out.push(0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      out.push(0xe0 | (cp >> 12));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xf0 | (cp >> 18));
+      out.push(0x80 | ((cp >> 12) & 0x3f));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    }
+  }
+  return out;
+}
+
+// The bytes of a value, whichever spelling it arrived in.
+export fn bytesOf(v: Value): number[] {
+  if (!Array.isArray(v)) return utf8Encode(v as string);
+  return v as number[];
+}
+
+// The number of bytes a value occupies on the wire: the length a bulk string's
+// header announces. It is not `s.length`, which counts code points.
+export fn lengthOf(v: Value): number {
+  if (!Array.isArray(v)) return (v as string).byteLength();
+  return (v as number[]).length;
+}
+
+// Code units are flushed in batches: one join of a million one-character
+// strings costs more than a thousand joins of a thousand.
+const DECODE_BATCH = 4096;
+
+fn unitsToText(units: number[]): string {
+  if (units.length === 0) return "";
+  let out = "";
+  let run: number[] = [];
+  for (let i = 0; i < units.length; i++) {
+    const cp = units[i];
+    if (cp > 0xffff) {
+      if (run.length > 0) {
+        out += String.fromCharCode(...run);
+        run = [];
+      }
+      out += String.fromCodePoint(cp);
+    } else {
+      run.push(cp);
+    }
+  }
+  if (run.length > 0) out += String.fromCharCode(...run);
+  return out;
+}
+
+export fn utf8Decode(bytes: number[]): string {
+  const parts: string[] = [];
+  let units: number[] = [];
+  const n = bytes.length;
+  let i = 0;
+  while (i < n) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      units.push(b0);
+      i += 1;
+    } else {
+      let need = 0;
+      let cp = 0;
+      if ((b0 & 0xe0) === 0xc0) {
+        need = 1;
+        cp = b0 & 0x1f;
+      } else if ((b0 & 0xf0) === 0xe0) {
+        need = 2;
+        cp = b0 & 0x0f;
+      } else if ((b0 & 0xf8) === 0xf0) {
+        need = 3;
+        cp = b0 & 0x07;
+      } else {
+        units.push(0xfffd);
+        i += 1;
+        continue;
+      }
+      let ok = i + need < n;
+      if (ok) {
+        for (let k = 1; k <= need; k++) {
+          const bk = bytes[i + k];
+          if ((bk & 0xc0) !== 0x80) {
+            ok = false;
+            break;
+          }
+          cp = (cp << 6) | (bk & 0x3f);
+        }
+      }
+      const overlong = (need === 1 && cp < 0x80) || (need === 2 && cp < 0x800) || (need === 3 && cp < 0x10000);
+      if (!ok || overlong || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        units.push(0xfffd);
+        i += 1;
+        continue;
+      }
+      units.push(cp);
+      i += need + 1;
+    }
+    if (units.length >= DECODE_BATCH) {
+      parts.push(unitsToText(units));
+      units = [];
+    }
+  }
+  parts.push(unitsToText(units));
+  return parts.join("");
+}
+
+export fn isBytes(v: any): boolean {
+  return Array.isArray(v);
+}
+
+export fn bytesEqual(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+// How a value reads in a message. Text is quoted and cut short; bytes are a
+// count, because a megabyte of binary in an error message is not a message.
+export fn describeValue(v: Value): string {
+  if (Array.isArray(v)) return "<" + (v as number[]).length + " bytes>";
+  if (v.length > 32) return JSON.stringify(v.slice(0, 32)) + "...";
+  return JSON.stringify(v);
+}

@@ -1,0 +1,87 @@
+// The failures a redis call raises.
+//
+// One class per reason, so a caller can branch on `is` instead of reading a
+// message: a server refusal (`RedisReplyError`, carrying Redis's own code), no
+// reply in time (`RedisTimeoutError`), a connection that is gone
+// (`RedisConnectionError`), or bytes that are not RESP (`RedisProtocolError`).
+// Every one carries the command that was refused and whether the connection
+// survived it, which is the same pair `sql` hands back for a driver refusal.
+//
+//     try {
+//       client.incr("hits");
+//     } catch (e) {
+//       if (e is RedisReplyError && e.code === "WRONGTYPE") ...
+//     }
+
+export class RedisError extends Error {
+  code: string;
+  command: string;
+  driver: string = "redis";
+  connectionUsable: boolean;
+
+  constructor(message: string, code: string, command: string, connectionUsable: boolean) {
+    super(message);
+    this.code = code;
+    this.command = command;
+    this.connectionUsable = connectionUsable;
+  }
+}
+
+// The code Redis leads an error reply with, or "ERR" when it leads with nothing
+// that reads like a code. A code is one run of uppercase letters and digits.
+export fn errorCodeOf(text: string): string {
+  const space = text.indexOf(" ");
+  const head = space < 0 ? text : text.slice(0, space);
+  if (head.length === 0) return "ERR";
+  for (let i = 0; i < head.length; i++) {
+    const c = head.charCodeAt(i);
+    const upper = c >= 65 && c <= 90;
+    const digit = c >= 48 && c <= 57;
+    if (!upper && !digit) return "ERR";
+  }
+  return head;
+}
+
+// The text after the code, which is the sentence a person reads.
+export fn errorTextOf(text: string): string {
+  const space = text.indexOf(" ");
+  if (space < 0) return text;
+  return text.slice(space + 1);
+}
+
+fn suffix(command: string): string {
+  return command === "" ? "" : ", command " + command;
+}
+
+export class RedisReplyError extends RedisError {
+  constructor(text: string, command: string = "") {
+    super(errorCodeOf(text) + ": " + errorTextOf(text) + suffix(command), errorCodeOf(text), command, true);
+  }
+}
+
+export class RedisTimeoutError extends RedisError {
+  ms: number;
+
+  constructor(what: string, ms: number, command: string = "") {
+    super("TIMEOUT: " + what + " after " + ms + " ms" + suffix(command), "TIMEOUT", command, false);
+    this.ms = ms;
+  }
+}
+
+export class RedisConnectionError extends RedisError {
+  constructor(text: string, code: string = "CONNECTION", command: string = "") {
+    super(code + ": " + text + suffix(command), code, command, false);
+  }
+}
+
+export class RedisProtocolError extends RedisError {
+  constructor(text: string, command: string = "") {
+    super("PROTOCOL: " + text + suffix(command), "PROTOCOL", command, false);
+  }
+}
+
+// A refusal from the server is a reply like any other, so it arrives here as
+// the text RESP carried and leaves as the typed error a caller catches.
+export fn replyError(text: string, command: string = ""): RedisReplyError {
+  return new RedisReplyError(text, command);
+}
