@@ -1,0 +1,74 @@
+// A Redis address, the way a connection string is written.
+//
+//   redis://127.0.0.1:6379
+//   redis://user:secret@db.example.com:6380/3
+//   redis://cache:6379
+//
+// `rediss://` is refused rather than silently downgraded: tandem's `net`
+// exposes no TLS socket, so a client that cannot encrypt should say so.
+
+import { RedisError } from "./errors.tdm";
+
+export interface RedisUrl {
+  host: string;
+  port: number;
+  db: number;
+  username: string;
+  password: string;
+  tls: boolean;
+  protocol: number;
+}
+
+export fn parseUrl(url: string): RedisUrl {
+  const out: RedisUrl = { host: "127.0.0.1", port: 6379, db: 0, username: "", password: "", tls: false, protocol: 2 };
+  let rest = url;
+  const query = rest.indexOf("?");
+  if (query >= 0) {
+    const qs = rest.slice(query + 1);
+    rest = rest.slice(0, query);
+    const proto = qs.indexOf("protocol=");
+    if (proto >= 0) out.protocol = Number(qs.slice(proto + 9));
+  }
+  if (rest.startsWith("rediss://")) {
+    out.tls = true;
+    rest = rest.slice(8);
+  } else if (rest.startsWith("redis://")) {
+    rest = rest.slice(8);
+  } else if (rest.indexOf("://") >= 0) {
+    throw new RedisError("unknown scheme in " + url, "URL", "CONNECT", false);
+  }
+
+  // The database is the path after the host: /3.
+  const slash = rest.indexOf("/");
+  if (slash >= 0) {
+    const path = rest.slice(slash + 1);
+    rest = rest.slice(0, slash);
+    if (path !== "") out.db = Number(path);
+  }
+
+  // Credentials come before the last @ so a password may contain one.
+  const at = rest.lastIndexOf("@");
+  if (at >= 0) {
+    const creds = rest.slice(0, at);
+    rest = rest.slice(at + 1);
+    const colon = creds.indexOf(":");
+    if (colon >= 0) {
+      out.username = creds.slice(0, colon);
+      out.password = creds.slice(colon + 1);
+    } else {
+      out.password = creds;
+    }
+  }
+
+  // The port is after the last : that is not inside an IPv6 bracket.
+  const colon = rest.lastIndexOf(":");
+  if (colon >= 0 && rest.lastIndexOf("]") < colon) {
+    out.port = Number(rest.slice(colon + 1));
+    rest = rest.slice(0, colon);
+  }
+  if (rest !== "") out.host = rest;
+  if (out.tls) {
+    throw new RedisError("rediss:// needs a TLS socket and tandem's net has none", "TLS", "CONNECT", false);
+  }
+  return out;
+}

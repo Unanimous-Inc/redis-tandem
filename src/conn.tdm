@@ -76,6 +76,7 @@ export class Connection {
   protocol: number = 2;
   closed: boolean = false;
   onPush: ((reply: Reply) => void) | null = null;
+  capturePush: boolean = false;
   pushes: Reply[] = [];
   options: ConnectOptions = {};
   host: string = "";
@@ -194,6 +195,7 @@ export class Connection {
       const parsed = this.parser.tryParse(command);
       if (parsed !== null) {
         if (parsed.kind === PUSH) {
+          if (this.capturePush) return parsed;
           this.dispatchPush(parsed);
           continue;
         }
@@ -245,8 +247,20 @@ export class Connection {
   private async readMore(command: string): void {
     const fd = this.fd;
     if (this.closed) throw closedError(command);
+
+    // A timeout of zero is a connection that waits: the pub/sub socket sits in
+    // `recv` until a message or the end of the stream arrives.
+    if (this.timeout <= 0) {
+      const bytes = await readSome(fd);
+      if (bytes.length === 0) {
+        this.closed = true;
+        throw new RedisConnectionError("EOF: the server closed the connection", "EOF", command);
+      }
+      this.parser.feed(bytes);
+      return;
+    }
+
     let left = this.timeout;
-    if (left <= 0) left = 1;
 
     const reader: any = readSome(fd);
     const timer: any = delay(left).then(() => null);

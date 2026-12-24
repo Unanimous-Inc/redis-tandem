@@ -62,6 +62,14 @@ jobs:
             ~/tandem
             ~/.cache/tandem
           key: tandem-${{ env.TANDEM_REV }}-${{ runner.os }}
+      - name: Examples compile
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+        run: |
+          set -euo pipefail
+          for f in examples/*.tdm; do
+            "$TANDEM" check "$f"
+          done
       - name: Cases
         env:
           TANDEM: /home/runner/tandem/bin/tandem

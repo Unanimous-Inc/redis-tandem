@@ -2,10 +2,10 @@
 // exists, expire, incr, and a NUL byte that survives the round trip.
 
 import { connect, RedisReplyError } from "../../src/main.tdm";
-import { redisOptions, prefix } from "../lib/redis.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
 
 const p = prefix("0101");
-const c = await connect(redisOptions());
+const c = await connect(redisUrl());
 
 await c.del(p + "a", p + "b", p + "n");
 
