@@ -1,0 +1,34 @@
+// EVAL, EVALSHA and SCRIPT LOAD against a real server.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0206:");
+const c = await connect(redisUrl());
+await c.del(p + "n");
+
+// Scripts see keys in KEYS and values in ARGV.
+const sum = await c.eval("return tonumber(KEYS[1] and ARGV[1]) + tonumber(ARGV[2])", [], ["40", "2"]);
+assert(sum === 42, "eval answered " + String(sum));
+
+const incrBy = "redis.call('INCRBY', KEYS[1], ARGV[1]) return redis.call('GET', KEYS[1])";
+const out = await c.eval(incrBy, [p + "n"], ["5"]);
+assert(out === "5", "eval on a key answered " + String(out));
+
+const sha = await c.scriptLoad(incrBy);
+assert(sha.length === 40, "SCRIPT LOAD answered a sha of length " + sha.length);
+const again = await c.evalsha(sha, [p + "n"], ["3"]);
+assert(again === "8", "evalsha answered " + String(again));
+
+// An unknown sha is a typed refusal, and the script text still works.
+try {
+  await c.evalsha("0000000000000000000000000000000000000000", [], []);
+  assert(false, "an unknown sha ran");
+} catch (e) {
+  assert(e is RedisReplyError, "unknown sha was not a RedisReplyError");
+  assert(e is RedisReplyError ? e.code === "NOSCRIPT" : false, "unknown sha code was " + (e is RedisReplyError ? e.code : "?"));
+}
+
+await c.del(p + "n");
+c.close();
+println("0206-eval-and-scripts ok");

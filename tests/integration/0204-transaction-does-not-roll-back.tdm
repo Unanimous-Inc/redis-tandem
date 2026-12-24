@@ -1,0 +1,55 @@
+// A transaction whose middle command fails at run time keeps the commands that
+// succeeded: Redis does not roll back.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0204:");
+const c = await connect(redisUrl());
+await c.del(p + "a", p + "b", p + "text");
+
+assert(await c.set(p + "text", "not-a-number") === true);
+
+const tx = await c.multi();
+await tx.set(p + "a", "1");
+await tx.incr(p + "text");
+await tx.set(p + "b", "2");
+const results = await tx.exec();
+
+assert(results.length === 3, "EXEC answered " + results.length + " entries");
+assert(results[0] === "OK", "the first command was " + String(results[0]));
+assert(results[1] is RedisReplyError, "the failed command was not a RedisReplyError: " + String(results[1]));
+assert(results[2] === "OK", "the third command was " + String(results[2]));
+
+// What came before the failure and what came after it are both applied.
+assert(await c.get(p + "a") === "1", "the write before the failure was rolled back");
+assert(await c.get(p + "b") === "2", "the write after the failure was lost");
+assert(await c.get(p + "text") === "not-a-number", "the failed command changed its key");
+
+// Discard throws the queue away and applies nothing.
+const tx2 = await c.multi();
+await tx2.set(p + "c", "3");
+await tx2.discard();
+assert(await c.get(p + "c") === null, "a discarded transaction wrote its key");
+
+// A command refused at queue time fails the whole EXEC.
+const tx3 = await c.multi();
+await tx3.set(p + "d", "4");
+try {
+  await tx3.add(["INCR"]);
+  assert(false, "a malformed command was queued");
+} catch (e) {
+  assert(e is RedisReplyError, "the queue-time refusal was not a RedisReplyError");
+}
+try {
+  await tx3.exec();
+  assert(false, "a broken transaction executed");
+} catch (e) {
+  assert(e is RedisReplyError, "the aborted EXEC was not a RedisReplyError");
+  assert(e is RedisReplyError ? e.code === "EXECABORT" : false, "aborted EXEC code was " + (e is RedisReplyError ? e.code : "?"));
+}
+assert(await c.get(p + "d") === null, "an aborted transaction wrote its key");
+
+await c.del(p + "a", p + "b", p + "text", p + "c", p + "d");
+c.close();
+println("0204-transaction-does-not-roll-back ok");

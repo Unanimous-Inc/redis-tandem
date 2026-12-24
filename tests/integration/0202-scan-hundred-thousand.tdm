@@ -1,0 +1,42 @@
+// SCAN over a hundred thousand keys: every key exactly once.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0202:");
+const c = await connect(redisUrl());
+
+const count = 100000;
+const started = Date.now();
+for (let start = 0; start < count; start += 5000) {
+  const batch: any[][] = [];
+  for (let i = start; i < start + 5000 && i < count; i++) {
+    batch.push(["SET", p + String(i), "v"]);
+  }
+  await c.pipeline(batch);
+}
+println("wrote", count, "keys in", Date.now() - started, "ms");
+
+const scanStarted = Date.now();
+const keys = await c.scanAll({ match: p + "*", count: 1000 });
+const scanTook = Date.now() - scanStarted;
+
+assert(keys.length === count, "scanAll returned " + keys.length + " of " + count + " keys");
+const seen = new Map();
+for (let i = 0; i < keys.length; i++) {
+  const k = keys[i];
+  assert(!seen.has(k), "a key was returned twice: " + k);
+  seen.set(k, true);
+}
+for (let i = 0; i < count; i++) {
+  assert(seen.has(p + String(i)), "key " + i + " was never returned");
+}
+println("scanned:", keys.length, "keys exactly once in", scanTook, "ms");
+
+for (let start = 0; start < keys.length; start += 5000) {
+  const batch: any[][] = [];
+  for (let i = start; i < start + 5000 && i < keys.length; i++) batch.push(["DEL", keys[i]]);
+  await c.pipeline(batch);
+}
+c.close();
+println("0202-scan-hundred-thousand ok");

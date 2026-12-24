@@ -1,0 +1,36 @@
+// Ten thousand pipelined SETs: one write, one read, every reply accounted for.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0201:");
+const c = await connect(redisUrl());
+
+const old = await c.scanAll({ match: p + "*", count: 1000 });
+if (old.length > 0) await c.del(...old);
+
+const count = 10000;
+const batch: any[][] = [];
+for (let i = 0; i < count; i++) {
+  batch.push(["SET", p + String(i), String(i)]);
+}
+
+const started = Date.now();
+const replies = await c.pipeline(batch);
+const took = Date.now() - started;
+
+assert(replies.length === count, "pipeline answered " + replies.length + " replies");
+for (let i = 0; i < count; i += 997) {
+  assert(replies[i].kind === "simple" && replies[i].text === "OK", "reply " + i + " was not OK");
+}
+println("pipeline:", count, "SETs in", took, "ms");
+
+// Both ends agree: the server really has them.
+assert(await c.get(p + "0") === "0");
+assert(await c.get(p + "9999") === "9999");
+const walked = await c.scanAll({ match: p + "*", count: 500 });
+assert(walked.length === count, "the server holds " + walked.length + " of " + count + " keys");
+
+await c.del(...walked);
+c.close();
+println("0201-pipeline-ten-thousand ok");
