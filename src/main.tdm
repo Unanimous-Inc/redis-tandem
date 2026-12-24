@@ -30,7 +30,7 @@ export {
   closedError,
   commandName } from "./conn.tdm";
 
-export { Client, SetOptions, ExpireOptions, connect } from "./client.tdm";
+export { Client, ScoredMember, SetOptions, ExpireOptions, connect } from "./client.tdm";
 
 export { Pool, PoolOptions } from "./pool.tdm";
 

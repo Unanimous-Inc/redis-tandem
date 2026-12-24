@@ -1,0 +1,87 @@
+// Hashes, lists, sets and sorted sets against a real server.
+
+import { connect, ScoredMember } from "../../src/main.tdm";
+import { redisOptions, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0102");
+const c = await connect(redisOptions());
+const h = p + "h";
+const l = p + "l";
+const s = p + "s";
+const z = p + "z";
+await c.del(h, l, s, z);
+
+// ---- hashes ----
+assert(await c.hset(h, "name", "ada") === 1);
+assert(await c.hset(h, "role", "engineer") === 1);
+assert(await c.hsetmap(h, { age: "36", city: "london" }) === 2);
+assert(await c.hget(h, "name") === "ada");
+assert(await c.hget(h, "missing") === null);
+assert(await c.hexists(h, "role"));
+assert(!(await c.hexists(h, "missing")));
+assert(await c.hlen(h) === 4);
+assert(await c.hincrby(h, "age", 1) === 37);
+const all = await c.hgetall(h);
+assert(all.name === "ada" && all.city === "london", "hgetall did not answer the fields");
+const some = await c.hmget(h, ["name", "missing", "age"]);
+assert(some[0] === "ada" && some[1] === null && some[2] === "37", "hmget did not keep positions");
+assert(await c.hkeys(h).length === 4);
+assert(await c.hvals(h).length === 4);
+assert(await c.hdel(h, "city", "missing") === 1);
+assert(await c.hlen(h) === 3);
+
+// ---- lists ----
+assert(await c.rpush(l, "b", "c") === 2);
+assert(await c.lpush(l, "a") === 3);
+assert(await c.llen(l) === 3);
+assert(await c.lrange(l, 0, -1).join(",") === "a,b,c", "lrange order was wrong");
+assert(await c.lindex(l, 1) === "b");
+assert(await c.lpop(l) === "a");
+assert(await c.rpop(l) === "c");
+assert(await c.llen(l) === 1);
+assert(await c.lset(l, 0, "z") === true);
+assert(await c.rpush(l, "z", "z") === 3);
+assert(await c.lrem(l, 2, "z") === 2);
+assert(await c.ltrim(l, 0, 0) === true);
+assert(await c.llen(l) === 1);
+
+// ---- sets ----
+assert(await c.sadd(s, "one", "two", "two") === 2);
+assert(await c.scard(s) === 2);
+assert(await c.sismember(s, "one"));
+assert(!(await c.sismember(s, "three")));
+const members = await c.smembers(s);
+assert(members.length === 2);
+assert(await c.srem(s, "one") === 1);
+assert(await c.spop(s) === "two");
+assert(await c.scard(s) === 0);
+
+// ---- sorted sets ----
+assert(await c.zadd(z, 3, "c") === true);
+assert(await c.zadd(z, 1, "a") === true);
+assert(await c.zadd(z, 2, "b") === true);
+assert(await c.zcard(z) === 3);
+assert(await c.zscore(z, "b") === 2);
+assert(await c.zscore(z, "missing") === null);
+assert(await c.zrank(z, "c") === 2);
+assert(await c.zrevrank(z, "c") === 0);
+assert(await c.zincrby(z, 5, "a") === 6);
+
+const ranked = await c.zrange(z, 0, -1);
+assert(ranked.join(",") === "b,c,a", "zrange order was " + ranked.join(","));
+const scored = await c.zrange(z, 0, -1, true);
+assert(scored.length === 3);
+assert(scored[0] is ScoredMember, "zrange with scores did not answer ScoredMember");
+assert(scored[0].member === "b" && scored[0].score === 2, "score of first was " + scored[0].score);
+assert(scored[2].score === 6);
+const rev = await c.zrevrange(z, 0, 1);
+assert(rev.join(",") === "a,c");
+const byScore = await c.zrangebyscore(z, "2", "3");
+assert(byScore.join(",") === "b,c");
+assert(await c.zcount(z, "-inf", "+inf") === 3);
+assert(await c.zrem(z, "b") === 1);
+assert(await c.zcard(z) === 2);
+
+await c.del(h, l, s, z);
+c.close();
+println("0102-data-structures ok");
