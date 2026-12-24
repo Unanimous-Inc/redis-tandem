@@ -1,0 +1,288 @@
+// One connection to a Redis server.
+//
+// The socket is `net.connect`; everything above it is here: the handshake
+// (AUTH, HELLO 3, SELECT, CLIENT SETNAME), the write path, the read path, and
+// the deadline that turns "the server never answered" into a typed error
+// instead of a hang.
+//
+// INTERIM: `net.setTimeout` is not catchable — a timed-out `recv` panics and
+// takes the program with it — so the deadline here is a coroutine in `recv`
+// raced against `delay()`, and a win for the timer shuts the socket down to
+// release the reader. The runtime is getting a catchable timeout; when it
+// lands, this race is replaced by it and the race is not the design.
+//
+// A read is a coroutine racing a timer. When the timer wins, the socket is shut
+// down — which is what releases the coroutine blocked in `recv` — so a timeout
+// leaves nothing behind and every later call on this connection says it is
+// closed rather than reading the next reply's bytes into an old command.
+//
+//     const conn = await connect({ host: "127.0.0.1", port: 6379 });
+//     const reply = await conn.call(["SET", "k", "v"]);
+//     conn.close();
+
+import {
+  RedisConnectionError,
+  RedisError,
+  RedisReplyError,
+  RedisTimeoutError,
+  replyError } from "./errors.tdm";
+import { Parser, Reply, encodeInto, PUSH } from "./resp.tdm";
+
+type Chunk = string | number[];
+type Value = string | number[];
+import { lengthOf, utf8Decode } from "./values.tdm";
+
+const DEFAULT_TIMEOUT: number = 5000;
+
+// Raised by a read that runs out of time.
+export interface ConnectOptions {
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  db?: number;
+  protocol?: number;
+  name?: string;
+  timeout?: number;
+  connectTimeout?: number;
+}
+
+// The connection is closed, by us or by the peer.
+export fn closedError(command: string = ""): RedisConnectionError {
+  return new RedisConnectionError("the connection is closed", "CLOSED", command);
+}
+
+// The command a frame starts with, for an error message. Values are not
+// carried: a message names the verb, never the payload.
+export fn commandName(args: Value[]): string {
+  if (args.length === 0) return "";
+  const first = args[0];
+  if (!Array.isArray(first)) return String(first);
+  return utf8Decode(first);
+}
+
+async fn dial(host: string, port: number): number {
+  return net.connect(host, port);
+}
+
+async fn readSome(fd: number): number[] {
+  return net.recvBytes(fd, 65536);
+}
+
+export class Connection {
+  fd: number = -1;
+  parser: Parser = new Parser();
+  timeout: number = DEFAULT_TIMEOUT;
+  protocol: number = 2;
+  closed: boolean = false;
+  onPush: ((reply: Reply) => void) | null = null;
+  pushes: Reply[] = [];
+  options: ConnectOptions = {};
+  host: string = "";
+  port: number = 0;
+
+  constructor(fd: number, options: ConnectOptions) {
+    this.fd = fd;
+    this.options = options;
+    this.timeout = options.timeout === undefined ? DEFAULT_TIMEOUT : options.timeout;
+  }
+
+  driver(): string {
+    return "redis";
+  }
+
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  // Open a socket and run the handshake. The timeout bounds the connect as
+  // well as every later reply: a host that never answers is an error, not a
+  // two-minute wait.
+  static async open(options: ConnectOptions = {}): Connection {
+    const host = options.host === undefined ? "127.0.0.1" : options.host;
+    const port = options.port === undefined ? 6379 : options.port;
+    const ms = options.connectTimeout === undefined ? DEFAULT_TIMEOUT : options.connectTimeout;
+
+    const dialing: any = dial(host, port);
+    const timer: any = delay(ms).then(() => -1);
+    const first: any = await Promise.race([dialing, timer]);
+    if (first === -1) {
+      // The dial is still in the kernel. It gets closed whenever it answers.
+      dialing.then((fd: number): void => {
+        net.close(fd);
+      });
+      throw new RedisTimeoutError("connect to " + host + ":" + port, ms);
+    }
+    const conn = new Connection(first as number, options);
+    conn.host = host;
+    conn.port = port;
+    await conn.handshake();
+    return conn;
+  }
+
+  // AUTH, HELLO, SELECT and CLIENT SETNAME, in the order a server wants them.
+  async handshake(): void {
+    const o = this.options;
+    const proto = o.protocol === undefined ? 2 : o.protocol;
+    const password = o.password === undefined ? "" : o.password;
+    const username = o.username === undefined ? "" : o.username;
+
+    if (proto === 3) {
+      const hello: Value[] = ["HELLO", "3"];
+      if (password !== "") {
+        hello.push("AUTH");
+        hello.push(username === "" ? "default" : username);
+        hello.push(password);
+      }
+      await this.call(hello);
+      this.protocol = 3;
+    } else if (password !== "") {
+      if (username !== "") {
+        await this.call(["AUTH", username, password]);
+      } else {
+        await this.call(["AUTH", password]);
+      }
+    }
+
+    if (o.db !== undefined && o.db !== 0) {
+      await this.call(["SELECT", String(o.db)]);
+    }
+    if (o.name !== undefined && o.name !== "") {
+      await this.call(["CLIENT", "SETNAME", o.name]);
+    }
+  }
+
+  // Write a frame without reading anything: the pipeline door.
+  write(args: Value[]): void {
+    if (this.closed) throw closedError(commandName(args));
+    const chunks: Chunk[] = [];
+    encodeInto(args, chunks);
+    this.sendChunks(chunks, commandName(args));
+  }
+
+  private sendChunks(chunks: Chunk[], command: string): void {
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const want = lengthOf(chunk as Value);
+      let sent = 0;
+      try {
+        sent = net.send(this.fd, chunk);
+      } catch (e) {
+        this.closed = true;
+        throw new RedisConnectionError("send failed: " + String(e), "SEND", command);
+      }
+      if (sent < want) {
+        this.closed = true;
+        net.shutdown(this.fd, "both");
+        throw new RedisConnectionError("the server stopped reading after " + sent + " of " + want + " bytes", "SHORTWRITE", command);
+      }
+    }
+  }
+
+  // One command, one reply, or a typed error.
+  async call(args: Value[]): Reply {
+    const command = commandName(args);
+    if (this.closed) throw closedError(command);
+    this.write(args);
+    return await this.readReply(command, true);
+  }
+
+  // The next reply, with push messages handed to the handler rather than
+  // returned as if they answered the command.
+  async readReply(command: string = "", raise: boolean = true): Reply {
+    while (true) {
+      const parsed = this.parser.tryParse(command);
+      if (parsed !== null) {
+        if (parsed.kind === PUSH) {
+          this.dispatchPush(parsed);
+          continue;
+        }
+        if (parsed.isError() && raise) throw replyError(parsed.text, command);
+        return parsed;
+      }
+      await this.readMore(command);
+    }
+    throw closedError(command);
+  }
+
+  // Write every command, then read every reply. A refusal is read first and
+  // raised after: the stream stays aligned, so the connection is still usable
+  // for the next command.
+  async pipeline(commands: Value[][]): Reply[] {
+    if (this.closed) throw closedError("");
+    const chunks: Chunk[] = [];
+    for (let i = 0; i < commands.length; i++) {
+      encodeInto(commands[i], chunks);
+    }
+    this.sendChunks(chunks, commands.length === 1 ? commandName(commands[0]) : "");
+
+    const out: Reply[] = [];
+    let failure: RedisError | null = null;
+    for (let i = 0; i < commands.length; i++) {
+      const command = commandName(commands[i]);
+      const reply = await this.readReply(command, false);
+      out.push(reply);
+      if (failure === null && reply.isError()) {
+        failure = replyError(reply.text, command);
+      }
+    }
+    if (failure !== null) throw failure;
+    return out;
+  }
+
+  // Ack a push: the handler if there is one, otherwise the last 64 are kept so
+  // a caller that subscribes late can still see what arrived.
+  private dispatchPush(reply: Reply): void {
+    const handler: any = this.onPush;
+    if (handler !== null) {
+      handler(reply);
+      return;
+    }
+    this.pushes.push(reply);
+    if (this.pushes.length > 64) this.pushes = this.pushes.slice(this.pushes.length - 64);
+  }
+
+  private async readMore(command: string): void {
+    const fd = this.fd;
+    if (this.closed) throw closedError(command);
+    let left = this.timeout;
+    if (left <= 0) left = 1;
+
+    const reader: any = readSome(fd);
+    const timer: any = delay(left).then(() => null);
+    const first: any = await Promise.race([reader, timer]);
+    if (first === null) {
+      this.closed = true;
+      // Shutting the socket down is what releases the coroutine in `recv`; it
+      // answers 0 bytes, which the handler below has already given up on.
+      net.shutdown(fd, "both");
+      reader.then((bytes: number[]): void => {
+        if (bytes.length > 0) this.parser.feed(bytes);
+      });
+      throw new RedisTimeoutError("no reply within " + this.timeout + " ms", this.timeout, command);
+    }
+    const bytes = first as number[];
+    if (bytes.length === 0) {
+      this.closed = true;
+      throw new RedisConnectionError("the server closed the connection", "EOF", command);
+    }
+    this.parser.feed(bytes);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      net.shutdown(this.fd, "both");
+    } catch (e) {
+      // The socket is going away either way.
+    }
+    net.close(this.fd);
+  }
+}
+
+// The blocking opener `sql` has, for a caller that does not care that the
+// handshake is asynchronous: `open()` is this one's promise.
+export async fn connect(options: ConnectOptions = {}): Connection {
+  return await Connection.open(options);
+}

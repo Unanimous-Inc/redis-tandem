@@ -1,0 +1,96 @@
+// A pool reuses an idle connection, notices one the server closed, and opens a
+// fresh one instead of handing the dead socket to the next caller. A command
+// that fails on a broken connection is raised, never retried.
+
+import { Pool, RedisConnectionError } from "../../src/main.tdm";
+import { FakeServer, Wire } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  // First connection: answers one PING and then closes while the pool still
+  // holds it as idle.
+  const first = await srv.accept();
+  first.command();
+  first.send("+PONG\r\n");
+  first.close();
+
+  // Second connection: answers a SET, then is cut while a GET is in flight.
+  const second = await srv.accept();
+  const setCmd = second.command();
+  assert(setCmd[0] === "SET", "the server read " + setCmd.join(" "));
+  second.send("+OK\r\n");
+  const doomed = second.command();
+  assert(doomed[0] === "GET", "the server read " + doomed.join(" "));
+  second.close();
+
+  // Third connection and any later one: answers PINGs until the pool closes it.
+  const third = await srv.accept();
+  while (true) {
+    let cmd: string[] = [];
+    try {
+      cmd = third.command();
+    } catch (e) {
+      break;
+    }
+    if (cmd.length === 0) break;
+    if (cmd[0] === "PING") {
+      third.send("+PONG\r\n");
+    } else if (cmd[0] === "SET") {
+      third.send("+OK\r\n");
+    } else {
+      third.send("+OK\r\n");
+    }
+  }
+})();
+
+const pool = new Pool({ port: srv.port, size: 1, timeout: 1000, idleTimeout: 0 });
+
+const a = await pool.acquire();
+const pong = await a.call(["PING"]);
+assert(pong.kind === "simple");
+pool.release(a);
+assert(pool.idle.length === 1, "the released connection was not kept");
+
+// The server closed the socket while it sat idle. The health check pings, the
+// ping fails, and the caller gets a fresh connection with no error at all.
+await delay(50);
+const b = await pool.acquire();
+assert(b !== a, "the dead idle connection was handed out again");
+assert(!b.isClosed(), "the replacement connection is closed");
+const ok = await b.call(["SET", "k", "v"]);
+assert(ok.kind === "simple");
+assert(pool.healthChecks >= 1, "the idle connection was not health-checked");
+assert(pool.reconnects >= 1, "the replacement was not counted as a reconnect");
+
+// The server cuts the next command in flight. The caller is told; the pool
+// does not send it again behind the caller's back.
+try {
+  await b.call(["GET", "gone"]);
+  assert(false, "a command cut in flight answered");
+} catch (e) {
+  assert(e is RedisConnectionError, "the cut was not a RedisConnectionError: " + String(e));
+}
+assert(b.isClosed(), "the cut connection did not notice it was dead");
+pool.release(b);
+assert(pool.idle.length === 0, "a dead connection went back into the pool");
+
+// The next acquire opens a new connection and works.
+const c = await pool.acquire();
+const again = await c.call(["PING"]);
+assert(again.kind === "simple");
+pool.release(c);
+
+// withClient acquires, runs, and releases; the health check pings the idle
+// connection and the server answers.
+const value = await pool.withClient(async (d): string => {
+  const r = await d.call(["PING"]);
+  return r.kind;
+});
+assert(value === "simple", "withClient answered " + value);
+
+pool.close();
+assert(pool.idle.length === 0);
+srv.close();
+await serving;
+println("0009-pool-reuses-and-reconnects ok");
