@@ -1,0 +1,51 @@
+// The client beside redis-benchmark on the same box: SET and GET, one command
+// per round trip and pipelined, with the load average the run saw.
+//
+//   tandem run bench/compare.tdm -- redis://127.0.0.1:6379 10000 16
+
+import { connect } from "../src/main.tdm";
+import { parseUrl } from "../src/url.tdm";
+import { runAll } from "./workloads.tdm";
+import { BenchmarkRow, formatRate, parseBenchmarkCsv, ratio } from "./stats.tdm";
+
+const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
+const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
+const pipeline = os.argv.length > 3 ? Number(os.argv[3]) : 16;
+const key = "tandem:bench:" + String(os.pid) + ":key";
+const u = parseUrl(url);
+
+const c = await connect(url);
+const results = await runAll(c, key, requests, pipeline);
+await c.del(key);
+c.close();
+
+const rows1 = benchmark(u.host, u.port, requests, 1);
+const rowsP = benchmark(u.host, u.port, requests, pipeline);
+
+println("workload | tandem ops/s | redis-benchmark ops/s | ratio");
+for (let i = 0; i < results.length; i++) {
+  const r = results[i];
+  const pipelined = r.name.indexOf("pipelined") >= 0;
+  const test = r.name.startsWith("SET") ? "SET" : "GET";
+  const other = rowFor(pipelined ? rowsP : rows1, test);
+  println(r.name + " | " + formatRate(r.ops) + " | " + formatRate(other) + " | " + formatRate(ratio(r.ops, other)));
+}
+const load = os.loadavg();
+println("requests " + String(requests) + " pipeline " + String(pipeline) + " load " + formatRate(load[0]) + " " + formatRate(load[1]) + " " + formatRate(load[2]));
+
+fn benchmark(host: string, port: number, requests: number, pipeline: number): BenchmarkRow[] {
+  const args: string[] = ["-h", host, "-p", String(port), "-t", "set,get", "-n", String(requests), "-c", "1", "-P", String(pipeline), "-d", "5", "--csv"];
+  const pid = process.spawn("redis-benchmark", args);
+  const r = process.wait(pid);
+  if (r.code !== 0) {
+    throw new Error("redis-benchmark exited with " + String(r.code) + ": " + r.stderr);
+  }
+  return parseBenchmarkCsv(r.stdout);
+}
+
+fn rowFor(rows: BenchmarkRow[], test: string): number {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].test === test) return rows[i].rps;
+  }
+  return 0;
+}
