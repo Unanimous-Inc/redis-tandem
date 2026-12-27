@@ -69,6 +69,11 @@ export fn padRight(text: string, width: number): string {
   return text.padEnd(width, " ");
 }
 
+// The box a run happened on: the CPU count, the platform and the architecture.
+export fn boxLine(cpus: number, platform: string, arch: string): string {
+  return "box " + String(cpus) + " cpus " + platform + " " + arch;
+}
+
 // One field of a Redis `INFO` reply: the value after `key:` on its own line,
 // or "" when the reply has no such line.
 export fn infoField(info: string, key: string): string {
