@@ -149,6 +149,28 @@ once every channel is confirmed the subscription waits for messages with no
 deadline. A server that refuses the SUBSCRIBE raises `RedisReplyError` and the
 subscription's connection is closed.
 
+### client-side caching
+
+```tandem
+const cache = await c.cache();
+println(await cache.get("greeting"));   // miss: read from the server
+println(await cache.get("greeting"));   // hit: served from the local map
+await cache.close();
+```
+
+`c.cache()` opens a second connection for invalidation pushes and turns on
+Redis tracking (`CLIENT TRACKING ON REDIRECT <id>`) on the client's own
+connection. `cache.get(key)` answers from the local map on a hit and reads
+through the client on a miss; when another client changes the key, the
+invalidation push evicts it, so the next read fetches the new value.
+`cache.invalidate(key)` and `cache.clear()` drop entries locally, `cache.size()`
+counts them, and `cache.stats` carries `hits`, `misses` and `invalidations`.
+`cache.close()` turns tracking off and stops the listener; a closed cache
+raises `RedisError` with code `CLOSED`. Options: `bcast` (broadcast mode),
+`prefixes` (with `bcast`, only keys under a prefix are cached and invalidated),
+`optin`, `optout` and `noloop`. Prefixes without `bcast` raise `RedisError` with
+code `ARGS`.
+
 ### eval
 
 ```tandem
@@ -190,6 +212,7 @@ survived it.
 | scanning | `scan`, `scanAll` |
 | transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
+| client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
