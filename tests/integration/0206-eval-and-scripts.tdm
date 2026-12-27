@@ -8,7 +8,7 @@ const c = await connect(redisUrl());
 await c.del(p + "n");
 
 // Scripts see keys in KEYS and values in ARGV.
-const sum = await c.eval("return tonumber(KEYS[1] and ARGV[1]) + tonumber(ARGV[2])", [], ["40", "2"]);
+const sum = await c.eval("return tonumber(ARGV[1]) + tonumber(ARGV[2])", [], ["40", "2"]);
 assert(sum === 42, "eval answered " + String(sum));
 
 const incrBy = "redis.call('INCRBY', KEYS[1], ARGV[1]) return redis.call('GET', KEYS[1])";
