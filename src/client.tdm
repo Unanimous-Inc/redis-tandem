@@ -927,6 +927,34 @@ export class Client {
   // the message as each one lands; without a handler they are queued on the
   // subscription.
   async subscribe(channels: string[], handler: any = null): Subscription {
+    const conn = await this.subscriptionConnection();
+    const sub = new Subscription(conn, handler);
+    try {
+      await sub.start(channels);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
+    return sub;
+  }
+
+  // Subscribe to glob patterns on a connection of its own. The handler is
+  // called with the pattern, the channel and the message as each one lands.
+  async psubscribe(patterns: string[], handler: any = null): Subscription {
+    const conn = await this.subscriptionConnection();
+    const sub = new Subscription(conn, handler);
+    try {
+      await sub.startPatterns(patterns);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
+    return sub;
+  }
+
+  // A subscription's own connection: the client's options, with pushes
+  // captured rather than dispatched.
+  private async subscriptionConnection(): Connection {
     const o: ConnectOptions = {};
     if (this.options.host !== undefined) o.host = this.options.host;
     if (this.options.port !== undefined) o.port = this.options.port;
@@ -937,14 +965,7 @@ export class Client {
     if (this.options.timeout !== undefined) o.timeout = this.options.timeout;
     const conn = await connectConnection(o);
     conn.capturePush = true;
-    const sub = new Subscription(conn, handler);
-    try {
-      await sub.start(channels);
-    } catch (e) {
-      conn.close();
-      throw e;
-    }
-    return sub;
+    return conn;
   }
 
   // ---- client-side caching ------------------------------------------------
@@ -1270,23 +1291,33 @@ export class Subscription {
   }
 
   async start(channels: string[]): void {
-    const args: any[] = ["SUBSCRIBE"];
-    for (let i = 0; i < channels.length; i++) args.push(channels[i]);
-    this.conn.write(args as Value[]);
+    await this.startWith("SUBSCRIBE", "subscribe", channels);
     this.channels = channels;
+  }
+
+  async startPatterns(patterns: string[]): void {
+    await this.startWith("PSUBSCRIBE", "psubscribe", patterns);
+    this.patterns = patterns;
+  }
+
+  // Write a subscribe command and wait for one confirmation per name. The
+  // confirmation is bounded by the connection timeout; once every name is
+  // confirmed the subscription waits for messages with no deadline.
+  private async startWith(command: string, confirm: string, names: string[]): void {
+    const args: any[] = [command];
+    for (let i = 0; i < names.length; i++) args.push(names[i]);
+    this.conn.write(args as Value[]);
     let confirmed = 0;
-    while (confirmed < channels.length) {
-      const r = await this.conn.readReply("SUBSCRIBE", false);
-      if (r.isError()) throw replyError(r.text, "SUBSCRIBE");
+    while (confirmed < names.length) {
+      const r = await this.conn.readReply(command, false);
+      if (r.isError()) throw replyError(r.text, command);
       const kind = pubsubKind(r);
-      if (kind === "subscribe") {
+      if (kind === confirm) {
         confirmed++;
         continue;
       }
       this.deliver(r);
     }
-    // The confirmation is bounded by the connection timeout; once every channel
-    // is confirmed the subscription waits for messages with no deadline.
     this.conn.timeout = 0;
     this.listen();
   }
