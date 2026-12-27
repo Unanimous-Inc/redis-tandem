@@ -79,7 +79,7 @@ if (sentinelPort !== undefined && sentinelPort !== "") {
   const s = await connectSentinel(["redis://127.0.0.1:" + sentinelPort], "mymaster");
   println(s.master.host, s.master.port);
   await s.client.set("greeting", "hello");
-  s.follow((next: Client): void => {
+  await s.follow((next: Client): void => {
     println("now primary", s.master.host, s.master.port);
   });
   s.close();

@@ -179,7 +179,7 @@ code `ARGS`.
 const s = await connectSentinel(["redis://127.0.0.1:26379"], "mymaster");
 println(s.master.host, s.master.port);   // the primary the sentinel named
 await s.client.set("greeting", "hello");
-s.follow((next: Client): void => {
+await s.follow((next: Client): void => {
   println("now primary", s.master.host, s.master.port);
 });
 s.close();

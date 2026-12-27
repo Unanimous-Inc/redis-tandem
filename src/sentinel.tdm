@@ -3,7 +3,7 @@
 //
 //     const s = await connectSentinel(["redis://127.0.0.1:26379"], "mymaster");
 //     await s.client.set("greeting", "hello");
-//     s.follow((c: Client): void => { println("now primary", s.master.host, s.master.port); });
+//     await s.follow((c: Client): void => { println("now primary", s.master.host, s.master.port); });
 //     s.close();
 //
 // A sentinel answers `SENTINEL get-master-addr-by-name <name>` with the host
@@ -154,6 +154,10 @@ export class SentinelClient {
     }
     if (sub === null) {
       throw new RedisError("no sentinel accepted the switch subscription", "SENTINEL", "SUBSCRIBE", false);
+    }
+    if (this.closed) {
+      sub.close();
+      return;
     }
     this.subscription = sub;
   }
