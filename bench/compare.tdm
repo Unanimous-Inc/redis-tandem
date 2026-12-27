@@ -6,7 +6,7 @@
 import { connect, asString } from "../src/main.tdm";
 import { parseUrl } from "../src/url.tdm";
 import { runAll } from "./workloads.tdm";
-import { BenchmarkRow, formatRate, infoField, padRight, parseBenchmarkCsv, ratio, rpsFor } from "./stats.tdm";
+import { BenchmarkRow, boxLine, formatRate, infoField, padRight, parseBenchmarkCsv, ratio, rpsFor } from "./stats.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
@@ -34,6 +34,7 @@ try {
 }
 
 println("server redis " + (serverVersion === "" ? "unknown" : serverVersion));
+println(boxLine(os.cpus().length, os.platform, os.arch));
 println(padRight("workload", 22) + " | " + padRight("tandem ops/s", 14) + " | " + padRight("redis-benchmark ops/s", 22) + " | ratio");
 for (let i = 0; i < results.length; i++) {
   const r = results[i];
