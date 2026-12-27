@@ -54,8 +54,11 @@ fn suffix(command: string): string {
 }
 
 export class RedisReplyError extends RedisError {
+  raw: string;
+
   constructor(text: string, command: string = "") {
     super(errorCodeOf(text) + ": " + errorTextOf(text) + suffix(command), errorCodeOf(text), command, true);
+    this.raw = text;
   }
 }
 
