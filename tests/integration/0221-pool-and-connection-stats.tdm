@@ -1,0 +1,52 @@
+// Against a real server: a client counts its commands, replies and bytes, and
+// a pool counts acquires, reuse and the connections it holds.
+
+import { connect, Pool, RedisReplyError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0221:");
+const c = await connect(redisUrl());
+const s = c.stats();
+assert(s.commands === 0 && s.replies === 0 && s.bytesSent === 0 && s.bytesReceived === 0, "a fresh client had stats");
+
+await c.set(p + "k", "v");
+assert(await c.get(p + "k") === "v", "the value was wrong");
+const batch = await c.pipeline([["PING"], ["PING"]]);
+assert(batch.length === 2, "the pipeline answered " + String(batch.length));
+try {
+  await c.call(["INCR", p + "k"]);
+  assert(false, "INCR on a string answered");
+} catch (e) {
+  assert(e is RedisReplyError, "the refusal was " + String(e));
+}
+assert(s.commands === 5, "commands were " + String(s.commands));
+assert(s.replies === 5, "replies were " + String(s.replies));
+assert(s.errors === 1, "errors were " + String(s.errors));
+assert(s.bytesSent > 0 && s.bytesReceived > 0, "no bytes were counted");
+assert(s.timeouts === 0, "timeouts were " + String(s.timeouts));
+await c.del(p + "k");
+c.close();
+
+const pool = new Pool(redisUrl(), 2, 30000, 5000);
+let ps = pool.stats();
+assert(ps.acquired === 0 && ps.opened === 0 && ps.size === 0, "a fresh pool had stats");
+const first = await pool.withClient(async (conn): string => {
+  const r = await conn.call(["PING"]);
+  return r.kind;
+});
+assert(first === "simple", "the first withClient answered " + first);
+const second = await pool.withClient(async (conn): string => {
+  const r = await conn.call(["PING"]);
+  return r.kind;
+});
+assert(second === "simple", "the second withClient answered " + second);
+ps = pool.stats();
+assert(ps.acquired === 2, "acquired were " + String(ps.acquired));
+assert(ps.reused === 1, "reused were " + String(ps.reused));
+assert(ps.opened === 1, "opened were " + String(ps.opened));
+assert(ps.idle === 1 && ps.inUse === 0 && ps.size === 1, "the pool held " + String(ps.idle) + " idle, " + String(ps.inUse) + " in use, " + String(ps.size) + " total");
+pool.close();
+ps = pool.stats();
+assert(ps.closed === 1, "closed were " + String(ps.closed));
+assert(ps.idle === 0 && ps.size === 0, "the closed pool held " + String(ps.size) + " connections");
+println("0221-pool-and-connection-stats ok");
