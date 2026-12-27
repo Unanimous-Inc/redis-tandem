@@ -322,12 +322,44 @@ live Redis.
 
 ## Use it
 
-redis is a Tandem package: a directory with a `package.tdm` in it.
+redis-tandem is a Tandem package published in the
+[`Unanimous-Inc/packages`](https://github.com/Unanimous-Inc/packages) catalog.
+`package.tdm` holds the metadata and `loki.toon` beside it holds the entry, the
+targets and the scripts:
 
 ```
-name  = "redis"
-entry = "src/main.tdm"
-deps  = []
+# package.tdm
+name     = "redis-tandem"
+version  = "0.1.0"
+compiler = "4.13.0"
+source   = "Unanimous-Inc/redis-tandem"
+loki     = "loki.toon"
+```
+
+```
+entry: src/main.tdm
+deps: []
+targets[2]:
+  - name: lib
+    kind: library
+    roots[1]: src
+  - name: tests
+    kind: test
+    sources[31]: tests/cases/0001-resp-parses-every-type.tdm,...
+    roots[2]: src,tests
+scripts[1]:
+  - name: cases
+    run: "sh tests/run.sh"
+```
+
+```
+loki add redis-tandem
+```
+
+A program with the package installed writes the import as `"redis-tandem"`:
+
+```tandem
+import { connect } from "redis-tandem";
 ```
 
 ```
