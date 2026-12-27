@@ -87,6 +87,14 @@ export interface XClaimOptions {
   justid?: boolean;
 }
 
+export interface CacheOptions {
+  prefixes?: string[];
+  bcast?: boolean;
+  optin?: boolean;
+  optout?: boolean;
+  noloop?: boolean;
+}
+
 // One page of a SCAN: the cursor to ask with next, and the keys this page
 // carried. The cursor is opaque text; "0" is where every scan starts and ends.
 export class ScanPage {
@@ -1305,4 +1313,12 @@ export async fn connect(url: string = "redis://127.0.0.1:6379", timeout: number 
   if (u.username !== "") o.username = u.username;
   if (u.password !== "") o.password = u.password;
   return await Client.open(o);
+}
+
+// What a cache has done so far: reads served locally, reads that went to the
+// server, and invalidation pushes that arrived.
+export class CacheStats {
+  hits: number = 0;
+  misses: number = 0;
+  invalidations: number = 0;
 }
