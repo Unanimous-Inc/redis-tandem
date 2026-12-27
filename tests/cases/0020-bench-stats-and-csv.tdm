@@ -1,0 +1,26 @@
+// The benchmark's arithmetic and its redis-benchmark CSV parser.
+
+import { BenchmarkRow, opsPerSecond, ratio, formatRate, parseBenchmarkCsv } from "../../bench/stats.tdm";
+
+assert(opsPerSecond(1000, 500) === 2000, "opsPerSecond was " + String(opsPerSecond(1000, 500)));
+assert(opsPerSecond(1000, 0) === 0, "opsPerSecond with zero ms was " + String(opsPerSecond(1000, 0)));
+assert(opsPerSecond(0, 100) === 0, "opsPerSecond with zero count was " + String(opsPerSecond(0, 100)));
+
+assert(ratio(100, 200) === 0.5, "ratio was " + String(ratio(100, 200)));
+assert(ratio(100, 0) === 0, "ratio with zero denominator was " + String(ratio(100, 0)));
+
+assert(formatRate(1234.56) === "1234.6", "formatRate was " + formatRate(1234.56));
+assert(formatRate(0.53) === "0.5", "formatRate was " + formatRate(0.53));
+
+const csv = "\"test\",\"rps\",\"avg_latency_ms\",\"min_latency_ms\",\"p50_latency_ms\",\"p95_latency_ms\",\"p99_latency_ms\",\"max_latency_ms\"\n\"SET\",\"6060.61\",\"0.153\",\"0.024\",\"0.047\",\"0.655\",\"1.487\",\"5.807\"\n\"GET\",\"17241.38\",\"0.047\",\"0.024\",\"0.039\",\"0.079\",\"0.335\",\"1.527\"\n";
+const rows = parseBenchmarkCsv(csv);
+assert(rows.length === 2, "the parser answered " + String(rows.length) + " rows");
+assert(rows[0].test === "SET" && rows[0].rps === 6060.61, "the first row was " + rows[0].test + " " + String(rows[0].rps));
+assert(rows[1].test === "GET" && rows[1].rps === 17241.38, "the second row was " + rows[1].test + " " + String(rows[1].rps));
+
+const empty = parseBenchmarkCsv("");
+assert(empty.length === 0, "an empty CSV answered " + String(empty.length) + " rows");
+const junk = parseBenchmarkCsv("not,a,benchmark\n\n");
+assert(junk.length === 0, "a junk CSV answered " + String(junk.length) + " rows");
+
+println("0020-bench-stats-and-csv ok");
