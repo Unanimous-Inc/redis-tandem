@@ -18,6 +18,7 @@ for (let i = 0; i < results.length; i++) {
   const r = results[i];
   println(r.name + " " + formatRate(r.ops) + " ops/s " + String(r.requests) + " requests " + String(r.ms) + " ms");
 }
+await c.del(key);
 c.close();
 const load = os.loadavg();
 println("requests " + String(requests) + " pipeline " + String(pipeline) + " load " + formatRate(load[0]) + " " + formatRate(load[1]) + " " + formatRate(load[2]));
