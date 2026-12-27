@@ -1,0 +1,21 @@
+// A real sentinel names the primary, the connector checks its role and
+// connects, and a write through the discovered client lands on the server.
+
+import { connectSentinel } from "../../src/main.tdm";
+import { redisHost, redisPort, prefix } from "../lib/redis.tdm";
+
+const sentinelPort = os.getenv("REDIS_SENTINEL_PORT");
+const port = sentinelPort === undefined || sentinelPort === "" ? 26379 : Number(sentinelPort);
+const s = await connectSentinel(["redis://" + redisHost() + ":" + String(port)], "mymaster", 5000);
+assert(s.master.host === redisHost(), "the sentinel named host " + s.master.host);
+assert(s.master.port === redisPort(), "the sentinel named port " + String(s.master.port));
+
+const p = prefix("0219:");
+await s.client.set(p + "key", "value");
+assert(await s.client.get(p + "key") === "value", "the write through the discovered primary was lost");
+const same = await s.refresh();
+assert(same === s.client, "refresh replaced a healthy primary");
+await s.client.del(p + "key");
+s.close();
+assert(s.closed === true && s.client.isClosed() === true, "close left the client open");
+println("0219-sentinel-discovers-the-service ok");

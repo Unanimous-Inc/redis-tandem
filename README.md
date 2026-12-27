@@ -11,10 +11,12 @@ import { connect } from "redis";
 const c = await connect("redis://127.0.0.1:6379");
 ```
 
-One entry point: `connect(url)` answers a client, and every command is a method
-that answers a value. The URL takes credentials, a port and a database the way
-Redis URLs do (`redis://user:secret@host:6380/2`), and `rediss://` is refused
-rather than quietly downgraded because tandem's `net` has no TLS socket.
+Two entry points: `connect(url)` answers a client, and
+`connectSentinel(sentinels, masterName)` discovers the primary from a sentinel
+set and answers a client for it. Every command is a method that answers a
+value. The URL takes credentials, a port and a database the way Redis URLs do
+(`redis://user:secret@host:6380/2`), and `rediss://` is refused rather than
+quietly downgraded because tandem's `net` has no TLS socket.
 
 ## Every operation
 
@@ -171,6 +173,31 @@ raises `RedisError` with code `CLOSED`. Options: `bcast` (broadcast mode),
 `optin`, `optout` and `noloop`. Prefixes without `bcast` raise `RedisError` with
 code `ARGS`.
 
+### sentinel: discovery and failover
+
+```tandem
+const s = await connectSentinel(["redis://127.0.0.1:26379"], "mymaster");
+println(s.master.host, s.master.port);   // the primary the sentinel named
+await s.client.set("greeting", "hello");
+await s.follow((next: Client): void => {
+  println("now primary", s.master.host, s.master.port);
+});
+s.close();
+```
+
+`connectSentinel(sentinels, masterName, timeout?)` asks each sentinel in turn
+for `SENTINEL get-master-addr-by-name <masterName>` until one answers, connects
+to the address it named, and checks `ROLE`. A server that is not the primary
+(a replica) is closed and refused with `RedisError` code `READONLY`, so a stale
+sentinel answer never looks like a working primary. `s.master` is the address
+in use and `s.client` is the client for it. `s.refresh()` asks the sentinels
+again and reconnects when the address changed or the client is closed;
+`s.follow(handler?)` subscribes to the sentinel's `+switch-master` channel and,
+when a failover is announced, connects to the new primary, swaps `s.client` and
+`s.master`, closes the old client and calls `handler` with the new client.
+`s.close()` closes the client and the subscription; a closed sentinel client
+raises `RedisError` code `CLOSED` from `refresh` and `follow`.
+
 ### eval
 
 ```tandem
@@ -213,6 +240,7 @@ survived it.
 | transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
 | client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
+| sentinel | `connectSentinel(sentinels, masterName, timeout?)`, `s.client`, `s.master`, `s.refresh()`, `s.follow(handler?)`, `s.close()` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
@@ -233,8 +261,9 @@ retried behind its back.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface, SCAN, transactions, pub/sub, scripting, the examples and the
-integration cases. `./tests/run.sh` runs the cases that need no server;
+command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
+discovery and failover, scripting, the examples and the integration cases.
+`./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
 
@@ -260,9 +289,11 @@ REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
-CI runs the unit cases, compiles the examples, runs the integration cases and
-every example against a `redis:8-alpine` service, and runs a short benchmark
-comparison.
+The sentinel case also needs a sentinel at `REDIS_SENTINEL_PORT` (default
+`26379`) monitoring `mymaster`; CI starts one with `redis-server --sentinel`
+before the integration cases. CI runs the unit cases, compiles the examples, runs the
+integration cases and every example against a `redis:8-alpine` service, and
+runs a short benchmark comparison.
 
 ## Benchmark it
 

@@ -1,0 +1,72 @@
+// A `+switch-master` message moves the sentinel client to the new primary and
+// closes the old one.
+
+import { connectSentinel, Client } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const sentinel = new FakeServer();
+const first = new FakeServer();
+const second = new FakeServer();
+const firstPort = String(first.port);
+const secondPort = String(second.port);
+const switchMessage = "mymaster 127.0.0.1 " + firstPort + " 127.0.0.1 " + secondPort;
+
+const serving = (async (): void => {
+  const sc = await sentinel.accept();
+  const cmd = sc.command();
+  assert(cmd.join(" ") === "SENTINEL get-master-addr-by-name mymaster", "the sentinel read " + cmd.join(" "));
+  sc.send("*2\r\n$9\r\n127.0.0.1\r\n$" + String(firstPort.length) + "\r\n" + firstPort + "\r\n");
+
+  const c1 = await first.accept();
+  const role1 = c1.command();
+  assert(role1.join(" ") === "ROLE", "the first primary read " + role1.join(" "));
+  c1.send("*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n");
+
+  // follow() opens a client connection to the sentinel and then the
+  // subscription's own connection.
+  await sentinel.accept();
+  const sub = await sentinel.accept();
+  const subCmd = sub.command();
+  assert(subCmd.join(" ") === "SUBSCRIBE +switch-master", "the subscription read " + subCmd.join(" "));
+  sub.send("*3\r\n$9\r\nsubscribe\r\n$14\r\n+switch-master\r\n:1\r\n");
+  sub.send("*3\r\n$7\r\nmessage\r\n$14\r\n+switch-master\r\n$" + String(switchMessage.length) + "\r\n" + switchMessage + "\r\n");
+
+  const c2 = await second.accept();
+  const role2 = c2.command();
+  assert(role2.join(" ") === "ROLE", "the second primary read " + role2.join(" "));
+  c2.send("*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n");
+
+  const ping = c2.command();
+  assert(ping.join(" ") === "PING", "the second primary read " + ping.join(" "));
+  c2.send("+PONG\r\n");
+})();
+
+const s = await connectSentinel(["redis://127.0.0.1:" + String(sentinel.port)], "mymaster");
+assert(s.master.port === first.port, "the sentinel named port " + String(s.master.port));
+
+let switched = 0;
+let switchedPort = 0;
+let handlerSawNewClient = false;
+await s.follow((c: Client): void => {
+  switched++;
+  switchedPort = s.master.port;
+  handlerSawNewClient = c === s.client;
+});
+
+let waited = 0;
+while (s.master.port !== second.port && waited < 2000) {
+  await delay(5);
+  waited += 5;
+}
+assert(s.master.port === second.port, "the switch did not move the primary: " + String(s.master.port));
+assert(switched === 1, "the handler ran " + String(switched) + " times");
+assert(switchedPort === second.port, "the handler saw port " + String(switchedPort));
+assert(handlerSawNewClient === true, "the handler did not receive the new client");
+assert(await s.client.ping() === "PONG", "the new primary did not answer PING");
+s.close();
+assert(s.closed === true && s.client.isClosed() === true, "close left the client open");
+sentinel.close();
+first.close();
+second.close();
+await serving;
+println("0024-sentinel-follows-a-failover ok");

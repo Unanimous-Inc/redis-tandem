@@ -2,7 +2,7 @@
 //
 //   tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 
-import { connect, RedisReplyError } from "../src/main.tdm";
+import { connect, connectSentinel, Client, RedisReplyError } from "../src/main.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const c = await connect(url);
@@ -72,6 +72,18 @@ const sub = await c.subscribe(["news"], (channel: string, message: string): void
 await c.publish("news", "hello");
 await delay(50);
 sub.close();
+
+// sentinel: discover the primary from a sentinel set
+const sentinelPort = os.getenv("REDIS_SENTINEL_PORT");
+if (sentinelPort !== undefined && sentinelPort !== "") {
+  const s = await connectSentinel(["redis://127.0.0.1:" + sentinelPort], "mymaster");
+  println(s.master.host, s.master.port);
+  await s.client.set("greeting", "hello");
+  await s.follow((next: Client): void => {
+    println("now primary", s.master.host, s.master.port);
+  });
+  s.close();
+}
 
 // eval
 println(await c.eval("return ARGV[1]", [], ["hi"]));
