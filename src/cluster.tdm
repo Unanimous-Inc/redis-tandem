@@ -18,7 +18,7 @@ import { RedisError } from "./errors.tdm";
 import { asArray, asNumber, asString } from "./reply.tdm";
 import { Reply } from "./resp.tdm";
 import { parseUrl } from "./url.tdm";
-import { utf8Encode } from "./values.tdm";
+import { utf8Decode, utf8Encode } from "./values.tdm";
 
 const SLOTS: number = 16384;
 
@@ -52,6 +52,24 @@ export fn hashTag(key: string): string {
 // The slot a key belongs to, 0 to 16383.
 export fn keySlot(key: string): number {
   return crc16(utf8Encode(hashTag(key))) % SLOTS;
+}
+
+// The key a command routes by: the first key argument. EVAL and EVALSHA carry
+// their keys after the script and the key count; a command with no key goes to
+// the node that owns slot 0.
+fn routingKey(args: any[]): string | null {
+  if (args.length < 2) return null;
+  const verb = String(args[0]).toUpperCase();
+  let index = 1;
+  if (verb === "EVAL" || verb === "EVALSHA" || verb === "EVAL_RO" || verb === "EVALSHA_RO") {
+    index = 3;
+  } else if (verb === "PING" || verb === "INFO" || verb === "CLUSTER" || verb === "CONFIG" || verb === "CLIENT" || verb === "DBSIZE" || verb === "FLUSHALL" || verb === "FLUSHDB" || verb === "TIME" || verb === "ROLE" || verb === "COMMAND" || verb === "SCRIPT" || verb === "SLOWLOG" || verb === "MEMORY" || verb === "LATENCY" || verb === "ACL" || verb === "WAIT" || verb === "SCAN" || verb === "KEYS" || verb === "RANDOMKEY" || verb === "PUBLISH" || verb === "SUBSCRIBE" || verb === "UNSUBSCRIBE" || verb === "PSUBSCRIBE" || verb === "PUNSUBSCRIBE") {
+    return null;
+  }
+  if (args.length <= index) return null;
+  const k = args[index];
+  if (Array.isArray(k)) return utf8Decode(k);
+  return String(k);
 }
 
 // One node of the cluster: where it is.
@@ -105,6 +123,42 @@ export class ClusterClient {
     const c = await connect("redis://" + h + ":" + String(port), this.timeout);
     this.clients[key] = c;
     return c;
+  }
+
+  // The client for the node that owns a key's slot, for the full Client
+  // surface on that node.
+  async clientFor(key: string): Client {
+    const slot = keySlot(key);
+    let node: ClusterNode | null = this.nodeForSlot(slot);
+    if (node === null) {
+      await this.refresh();
+      node = this.nodeForSlot(slot);
+    }
+    if (node === null) {
+      throw new RedisError("no cluster node owns slot " + String(slot), "CLUSTER", "CLUSTER", false);
+    }
+    return await this.clientAt(node.host, node.port);
+  }
+
+  // Route one command to the node that owns its key's slot.
+  async call(args: any[]): Reply {
+    const key = routingKey(args);
+    const slot = key === null ? 0 : keySlot(key);
+    let node = this.nodeForSlot(slot);
+    if (node === null) {
+      await this.refresh();
+      node = this.nodeForSlot(slot);
+      if (node === null) {
+        throw new RedisError("no cluster node owns slot " + String(slot), "CLUSTER", "CLUSTER", false);
+      }
+    }
+    const c = await this.clientAt(node.host, node.port);
+    return await c.call(args);
+  }
+
+  // The same call, written the way it reads in the Redis docs.
+  async cmd(...args: any[]): Reply {
+    return await this.call(args);
   }
 
   // Ask a node for the slot map again and rebuild it. Known nodes are asked
