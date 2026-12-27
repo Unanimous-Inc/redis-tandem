@@ -1,0 +1,73 @@
+// A cached read is served locally until an invalidation push evicts the key,
+// and the next read fetches the new value.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const main = await srv.accept();
+  const listener = await srv.accept();
+
+  let cmd = listener.command();
+  assert(cmd.join(" ") === "HELLO 3", "the listener handshake read " + cmd.join(" "));
+  listener.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  cmd = listener.command();
+  assert(cmd.join(" ") === "CLIENT ID", "the listener id read " + cmd.join(" "));
+  listener.send(":42\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING ON REDIRECT 42", "tracking read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET greeting", "the first read was " + cmd.join(" "));
+  main.send("$5\r\nhello\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "PING", "the ping was " + cmd.join(" "));
+  listener.send(">2\r\n$10\r\ninvalidate\r\n*1\r\n$8\r\ngreeting\r\n");
+  main.send("+PONG\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET greeting", "the read after the invalidation was " + cmd.join(" "));
+  main.send("$5\r\nworld\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING OFF", "the close read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  main.close();
+  listener.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+const cache = await c.cache();
+
+const first = await cache.get("greeting");
+assert(first === "hello", "the first read was " + String(first));
+const second = await cache.get("greeting");
+assert(second === "hello", "the cached read was " + String(second));
+assert(cache.stats.hits === 1 && cache.stats.misses === 1, "stats were " + String(cache.stats.hits) + " hits and " + String(cache.stats.misses) + " misses");
+
+await c.ping();
+let waited = 0;
+while (cache.stats.invalidations === 0 && waited < 500) {
+  await delay(5);
+  waited += 5;
+}
+assert(cache.stats.invalidations === 1, "the invalidation was not counted");
+
+const third = await cache.get("greeting");
+assert(third === "world", "the read after the invalidation was " + String(third));
+assert(cache.stats.hits === 1 && cache.stats.misses === 2, "stats after the invalidation were " + String(cache.stats.hits) + " hits and " + String(cache.stats.misses) + " misses");
+assert(cache.size() === 1, "the cache held " + String(cache.size()) + " keys");
+
+await cache.close();
+assert(cache.closed === true, "the cache was not closed");
+c.close();
+srv.close();
+await serving;
+println("0017-cache-serves-hits-and-refetches-after-invalidation ok");
