@@ -378,9 +378,15 @@ tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 ## Test it
 
 ```
+loki test                         # the unit cases, one executable each
+loki script cases                 # ./tests/run.sh
 ./tests/run.sh                    # the cases that need no server
 REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
+
+The `0032` case checks the manifest against the tree: `package.tdm` names the
+package, its version, compiler and source, `loki.toon` lists every unit case
+under `tests/cases/`, every listed source exists and every root is a directory.
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
 The sentinel case also needs a sentinel at `REDIS_SENTINEL_PORT` (default
