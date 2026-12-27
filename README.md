@@ -406,14 +406,17 @@ tandem run bench/compare.tdm -- redis://127.0.0.1:6379 10000 16
 ```
 
 `bench/bench.tdm` runs SET and GET, one command per round trip and pipelined
-(`pipeline` commands per round trip), and prints each workload's requests per
-second, the request count, the elapsed time and the load average.
+(`pipeline` commands per round trip), and prints the server version from
+`INFO server`, the box (CPU count, platform and architecture), each workload's
+requests per second, the request count, the elapsed time and the load average.
 `bench/compare.tdm` runs the same workloads and `redis-benchmark` on the same
 box (`-c 1`, the same request count, `-P 1` and `-P <pipeline>`, `-d 5`) and
-prints the two rates beside each other with their ratio, the request count and
-the load average:
+prints the two rates beside each other with their ratio, the server version,
+the box, the request count and the load average:
 
 ```
+server redis <version>
+box <n> cpus <platform> <arch>
 workload               | tandem ops/s   | redis-benchmark ops/s  | ratio
 SET sequential         | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
 GET sequential         | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
