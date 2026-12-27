@@ -14,9 +14,14 @@ const id = asNumber(idReply, "CLIENT ID");
 assert(id !== null && id > 0, "the connection did not report its id");
 
 const started = Date.now();
+// Nothing is in this list, so the server holds the command open. A second
+// connection kills the blocked one while it waits.
+const blocked = victim.call(["BLPOP", p + "empty", "10"]);
+await delay(100);
+const killed = await killer.call(["CLIENT", "KILL", "ID", String(id)]);
+assert(asNumber(killed, "CLIENT KILL") === 1, "CLIENT KILL did not kill the blocked connection");
 try {
-  // Nothing is in this list, so the server holds the command open.
-  await victim.call(["BLPOP", p + "empty", "10"]);
+  await blocked;
   assert(false, "a killed command answered");
 } catch (e) {
   const took = Date.now() - started;
