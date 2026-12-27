@@ -4,7 +4,7 @@
 
 import { connect } from "../src/main.tdm";
 
-const url = os.argv.length > 2 ? os.argv[2] : "redis://127.0.0.1:6379";
+const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const c = await connect(url);
 
 await c.set("greeting", "hello", { ex: 60 });
