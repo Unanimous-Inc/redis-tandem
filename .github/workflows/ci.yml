@@ -118,8 +118,15 @@ jobs:
       - name: Start a cluster
         run: |
           set -euo pipefail
+          ver=$(redis-server --version | sed -n 's/.*v=\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+          major=${ver% *}
+          minor=${ver#* }
+          bus=""
+          if [ "$major" -gt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -ge 2 ]; }; then
+            bus="--cluster-bus-port-protected-mode no"
+          fi
           for p in 7000 7001 7002; do
-            redis-server --port "$p" --cluster-enabled yes --cluster-config-file "/tmp/nodes-$p.conf" --cluster-node-timeout 5000 --cluster-bus-port-protected-mode no --appendonly no --save "" --dir /tmp --daemonize yes
+            redis-server --port "$p" --cluster-enabled yes --cluster-config-file "/tmp/nodes-$p.conf" --cluster-node-timeout 5000 $bus --appendonly no --save "" --dir /tmp --daemonize yes
           done
           sleep 2
           redis-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 --cluster-replicas 0 --cluster-yes
