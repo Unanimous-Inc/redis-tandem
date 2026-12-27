@@ -818,6 +818,7 @@ export class Subscription {
     let confirmed = 0;
     while (confirmed < channels.length) {
       const r = await this.conn.readReply("SUBSCRIBE", false);
+      if (r.isError()) throw replyError(r.text, "SUBSCRIBE");
       const kind = pubsubKind(r);
       if (kind === "subscribe") {
         confirmed++;
