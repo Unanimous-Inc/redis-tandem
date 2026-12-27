@@ -1,0 +1,50 @@
+// Cluster: route commands to the node that owns a key's slot, follow MOVED
+// and ASK redirects, and keep the slot map fresh from CLUSTER SLOTS.
+//
+//     const c = await connectCluster(["redis://127.0.0.1:7000"]);
+//     await c.cmd("SET", "foo", "1");
+//     println(await c.cmd("GET", "foo"));
+//     await c.clientFor("user:1").hset("user:1", "name", "Ada");
+//     c.close();
+//
+// A cluster has 16384 slots, and a key belongs to the slot its CRC16 checksum
+// picks. The client asks a seed for `CLUSTER SLOTS`, remembers which node owns
+// each slot, and sends each command to that node. A `-MOVED` reply moves the
+// slot to the node it names and the command is retried there; a `-ASK` reply
+// sends `ASKING` and the command to the named node without changing the map.
+
+import { utf8Encode } from "./values.tdm";
+
+const SLOTS: number = 16384;
+
+// CRC16-CCITT (XMODEM), the checksum Redis Cluster uses for key slots.
+export fn crc16(bytes: number[]): number {
+  let crc = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = crc ^ (bytes[i] << 8);
+    for (let b = 0; b < 8; b++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc & 0xffff;
+}
+
+// The part of a key that is hashed: `{user1000}.following` hashes `user1000`,
+// so keys that share a hash tag land in the same slot. An empty or unclosed
+// tag hashes the whole key.
+export fn hashTag(key: string): string {
+  const open = key.indexOf("{");
+  if (open < 0) return key;
+  const close = key.indexOf("}", open + 1);
+  if (close < 0 || close === open + 1) return key;
+  return key.slice(open + 1, close);
+}
+
+// The slot a key belongs to, 0 to 16383.
+export fn keySlot(key: string): number {
+  return crc16(utf8Encode(hashTag(key))) % SLOTS;
+}
