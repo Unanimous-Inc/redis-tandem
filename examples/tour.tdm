@@ -2,7 +2,7 @@
 //
 //   tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 
-import { connect } from "../src/main.tdm";
+import { connect, RedisReplyError } from "../src/main.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const c = await connect(url);
@@ -19,6 +19,13 @@ println(await c.hgetall("ada"));
 // a list
 await c.rpush("queue", "first", "second");
 println(await c.lrange("queue", 0, -1));
+
+// a sorted set
+await c.zadd("scores", 10, "ada");
+await c.zadd("scores", 20, "grace");
+for (const m of await c.zrange("scores", 0, -1, true)) {
+  println(m.member, m.score);
+}
 
 // scan
 for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
@@ -48,5 +55,13 @@ sub.close();
 // eval
 println(await c.eval("return ARGV[1]", [], ["hi"]));
 
-await c.del("greeting", "ada", "queue", "account");
+// errors
+await c.set("not-a-number", "hello");
+try {
+  await c.incr("not-a-number");
+} catch (e) {
+  if (e is RedisReplyError) println(e.code, e.connectionUsable);
+}
+
+await c.del("greeting", "ada", "queue", "scores", "account", "not-a-number");
 c.close();

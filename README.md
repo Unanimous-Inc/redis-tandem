@@ -120,6 +120,7 @@ script the server already has, and `scriptLoad(script)` answers its sha.
 ### errors
 
 ```tandem
+await c.set("not-a-number", "hello");
 try {
   await c.incr("not-a-number");
 } catch (e) {
@@ -138,7 +139,7 @@ survived it.
 | family | calls |
 | --- | --- |
 | strings | `get`, `getBytes`, `set`, `setnx`, `getset`, `append`, `strlen`, `incr`, `incrby`, `decr`, `decrby`, `mget`, `mset` |
-| keys | `del`, `unlink`, `exists`, `expire`, `pexpire`, `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename` |
+| keys | `del`, `unlink`, `exists`, `expire`, `pexpire`, `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename`, `renaming` |
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop` |
@@ -165,18 +166,11 @@ retried behind its back.
 
 ## Status
 
-Built in units, each one a pull request.
-
-| Unit | What it adds | State |
-|---|---|---|
-| 1 | the RESP codec | open |
-| 2 | the connection | open |
-| 3 | the pool | open |
-| 4 | strings and keys | open |
-| 5 | hashes, lists, sets, sorted sets | open |
-| 6 | SCAN | open |
-| 7 | the surface pass: `connect(url)`, this README, `examples/tour.tdm` | open |
-| 8 | the proof run against a real server | next |
+The client is in the tree: the RESP codec, the connection, the pool, the
+command surface, SCAN, transactions, pub/sub, scripting, the examples and the
+integration cases. `./tests/run.sh` runs the cases that need no server;
+`REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
+live Redis.
 
 ## Use it
 
