@@ -3,9 +3,9 @@
 //
 //   tandem run bench/bench.tdm -- redis://127.0.0.1:6379 10000 16
 
-import { connect } from "../src/main.tdm";
+import { connect, asString } from "../src/main.tdm";
 import { runAll } from "./workloads.tdm";
-import { formatRate, padRight } from "./stats.tdm";
+import { formatRate, infoField, padRight } from "./stats.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
@@ -13,7 +13,10 @@ const pipeline = os.argv.length > 3 ? Number(os.argv[3]) : 16;
 const key = "tandem:bench:" + String(os.pid) + ":key";
 
 const c = await connect(url);
+const info = asString(await c.call(["INFO", "server"]), "INFO");
+const serverVersion = info === null ? "" : infoField(info, "redis_version");
 const results = await runAll(c, key, requests, pipeline);
+println("server redis " + (serverVersion === "" ? "unknown" : serverVersion));
 for (let i = 0; i < results.length; i++) {
   const r = results[i];
   println(padRight(r.name, 22) + " " + padRight(formatRate(r.ops), 12) + " ops/s " + String(r.requests) + " requests " + String(r.ms) + " ms");
