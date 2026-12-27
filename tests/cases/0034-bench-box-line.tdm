@@ -1,0 +1,9 @@
+// The benchmark prints the box it ran on: the CPU count, the platform and the
+// architecture, so a pasted run says what hardware produced its numbers.
+
+import { boxLine } from "../../bench/stats.tdm";
+
+assert(boxLine(4, "linux", "x86_64") === "box 4 cpus linux x86_64", "boxLine was " + boxLine(4, "linux", "x86_64"));
+assert(boxLine(1, "darwin", "arm64") === "box 1 cpus darwin arm64", "boxLine was " + boxLine(1, "darwin", "arm64"));
+assert(boxLine(16, "linux", "aarch64") === "box 16 cpus linux aarch64", "boxLine was " + boxLine(16, "linux", "aarch64"));
+println("0034-bench-box-line ok");

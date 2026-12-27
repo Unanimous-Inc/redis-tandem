@@ -1,0 +1,14 @@
+// The benchmark reads the server version out of INFO: the value after
+// `redis_version:` on its own line, and nothing for a field that is absent.
+
+import { infoField } from "../../bench/stats.tdm";
+
+const info = "# Server\r\nredis_version:8.4.0\r\nredis_git_sha1:00000000\r\nos:Linux 6.12 x86_64\r\n";
+assert(infoField(info, "redis_version") === "8.4.0", "redis_version was " + infoField(info, "redis_version"));
+assert(infoField(info, "os") === "Linux 6.12 x86_64", "os was " + infoField(info, "os"));
+assert(infoField(info, "missing") === "", "a missing field answered " + infoField(info, "missing"));
+assert(infoField("redis_version:7.2.4\n", "redis_version") === "7.2.4", "a bare line was not read");
+assert(infoField("", "redis_version") === "", "an empty INFO answered " + infoField("", "redis_version"));
+assert(infoField("xredis_version:1.0\n", "redis_version") === "", "a prefix of another key matched");
+assert(infoField("redis_version:\n", "redis_version") === "", "an empty value answered " + infoField("redis_version:\n", "redis_version"));
+println("0033-bench-info-field ok");
