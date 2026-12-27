@@ -27,6 +27,14 @@ for (const m of await c.zrange("scores", 0, -1, true)) {
   println(m.member, m.score);
 }
 
+// a stream
+await c.xadd("events", { kind: "click", n: "1" }, { id: "1-0" });
+await c.xadd("events", { kind: "view", n: "2" }, { id: "2-0" });
+println(await c.xlen("events"));
+for (const e of await c.xrange("events", "-", "+")) {
+  println(e.id, e.fields.kind);
+}
+
 // scan
 for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
   println("scanned", key);
@@ -63,5 +71,5 @@ try {
   if (e is RedisReplyError) println(e.code, e.connectionUsable);
 }
 
-await c.del("greeting", "ada", "queue", "scores", "account", "not-a-number");
+await c.del("greeting", "ada", "queue", "scores", "events", "account", "not-a-number");
 c.close();
