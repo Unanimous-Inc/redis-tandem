@@ -1,0 +1,70 @@
+// The workloads the benchmark runs against the client: SET and GET, one
+// command per round trip and pipelined.
+
+import { Client } from "../src/main.tdm";
+import { opsPerSecond } from "./stats.tdm";
+
+export class WorkloadResult {
+  name: string = "";
+  requests: number = 0;
+  ms: number = 0;
+  ops: number = 0;
+
+  constructor(name: string = "", requests: number = 0, ms: number = 0) {
+    this.name = name;
+    this.requests = requests;
+    this.ms = ms;
+    this.ops = opsPerSecond(requests, ms);
+  }
+}
+
+export async fn sequentialSet(c: Client, key: string, requests: number): WorkloadResult {
+  const started = Date.now();
+  for (let i = 0; i < requests; i++) {
+    await c.set(key, "value");
+  }
+  return new WorkloadResult("SET sequential", requests, Date.now() - started);
+}
+
+export async fn sequentialGet(c: Client, key: string, requests: number): WorkloadResult {
+  const started = Date.now();
+  for (let i = 0; i < requests; i++) {
+    await c.get(key);
+  }
+  return new WorkloadResult("GET sequential", requests, Date.now() - started);
+}
+
+export async fn pipelinedSet(c: Client, key: string, requests: number, pipeline: number): WorkloadResult {
+  const started = Date.now();
+  let done = 0;
+  while (done < requests) {
+    const batch: any[][] = [];
+    const size = Math.min(pipeline, requests - done);
+    for (let i = 0; i < size; i++) batch.push(["SET", key, "value"]);
+    await c.pipeline(batch);
+    done += size;
+  }
+  return new WorkloadResult("SET pipelined (" + String(pipeline) + ")", requests, Date.now() - started);
+}
+
+export async fn pipelinedGet(c: Client, key: string, requests: number, pipeline: number): WorkloadResult {
+  const started = Date.now();
+  let done = 0;
+  while (done < requests) {
+    const batch: any[][] = [];
+    const size = Math.min(pipeline, requests - done);
+    for (let i = 0; i < size; i++) batch.push(["GET", key]);
+    await c.pipeline(batch);
+    done += size;
+  }
+  return new WorkloadResult("GET pipelined (" + String(pipeline) + ")", requests, Date.now() - started);
+}
+
+export async fn runAll(c: Client, key: string, requests: number, pipeline: number): WorkloadResult[] {
+  const out: WorkloadResult[] = [];
+  out.push(await sequentialSet(c, key, requests));
+  out.push(await sequentialGet(c, key, requests));
+  out.push(await pipelinedSet(c, key, requests, pipeline));
+  out.push(await pipelinedGet(c, key, requests, pipeline));
+  return out;
+}

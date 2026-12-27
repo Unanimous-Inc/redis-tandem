@@ -70,6 +70,14 @@ jobs:
           for f in examples/*.tdm; do
             "$TANDEM" check "$f"
           done
+      - name: Bench programs compile
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+        run: |
+          set -euo pipefail
+          for f in bench/*.tdm; do
+            "$TANDEM" check "$f"
+          done
       - name: Cases
         env:
           TANDEM: /home/runner/tandem/bin/tandem
@@ -113,3 +121,11 @@ jobs:
           for f in examples/*.tdm; do
             "$TANDEM" run "$f" -- redis://127.0.0.1:6379
           done
+      - name: Benchmark against redis-benchmark
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq redis-tools
+          "$TANDEM" run bench/compare.tdm -- redis://127.0.0.1:6379 2000 16

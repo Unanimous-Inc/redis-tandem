@@ -260,5 +260,37 @@ REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
-CI runs the unit cases, compiles the examples, and runs the integration cases
-and every example against a `redis:8-alpine` service.
+CI runs the unit cases, compiles the examples, runs the integration cases and
+every example against a `redis:8-alpine` service, and runs a short benchmark
+comparison.
+
+## Benchmark it
+
+```
+tandem run bench/bench.tdm -- redis://127.0.0.1:6379 10000 16
+tandem run bench/compare.tdm -- redis://127.0.0.1:6379 10000 16
+```
+
+`bench/bench.tdm` runs SET and GET, one command per round trip and pipelined
+(`pipeline` commands per round trip), and prints each workload's requests per
+second, the request count, the elapsed time and the load average.
+`bench/compare.tdm` runs the same workloads and `redis-benchmark` on the same
+box (`-c 1`, the same request count, `-P 1` and `-P <pipeline>`, `-d 5`) and
+prints the two rates beside each other with their ratio, the request count and
+the load average:
+
+```
+workload               | tandem ops/s   | redis-benchmark ops/s  | ratio
+SET sequential         | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
+GET sequential         | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
+SET pipelined (16)     | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
+GET pipelined (16)     | <tandem>       | <redis-benchmark>      | <tandem / redis-benchmark>
+requests <n> pipeline <p> load <1m> <5m> <15m>
+```
+
+The numbers are only comparable at the same load and request count, which is
+why the load average is printed with them. `bench/compare.tdm` needs
+`redis-benchmark` on `PATH` (the `redis-tools` package); without it, it prints
+the client's own rates, says so, and exits non-zero. CI installs `redis-tools`
+and runs a short comparison (`2000` requests, pipeline `16`) against the
+service.
