@@ -1,4 +1,4 @@
-# redis
+# redis-tandem
 
 A Redis client for [Tandem](https://github.com/Unanimous-Inc/tandem), written
 in Tandem and speaking RESP over a socket. No C client, no `hiredis`, nothing
@@ -6,7 +6,7 @@ linked: the frames are written by this package, the bytes go out with
 `net.send`, and the replies are parsed here.
 
 ```tandem
-import { connect } from "redis";
+import { connect } from "redis-tandem";
 
 const c = await connect("redis://127.0.0.1:6379");
 ```
@@ -23,7 +23,7 @@ quietly downgraded because tandem's `net` has no TLS socket.
 Each block below is a snippet from [`examples/tour.tdm`](examples/tour.tdm),
 which CI compiles and runs against a Redis service. (The example files import
 the module by relative path so they compile inside this repository; a program
-with `redis` installed writes the import as `"redis"`.)
+with `redis-tandem` installed writes the import as `"redis-tandem"`.)
 
 ### get and set
 
