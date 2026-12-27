@@ -1,0 +1,20 @@
+// A blocked XREAD with nothing new answers empty after the block time.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0211:");
+const s = p + "empty";
+const c = await connect(redisUrl());
+await c.del(s);
+
+const streams: any = {};
+streams[s] = "$";
+const started = Date.now();
+const none = await c.xread(streams, { block: 200 });
+const took = Date.now() - started;
+assert(none.length === 0, "a blocked read answered " + none.length + " streams");
+assert(took >= 150, "the block returned after " + took + " ms");
+assert(took < 2000, "the block took " + took + " ms");
+c.close();
+println("0211-xread-block-times-out ok");
