@@ -2,7 +2,7 @@
 //
 //   tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 
-import { connect, connectSentinel, Client, RedisReplyError } from "../src/main.tdm";
+import { connect, connectSentinel, connectCluster, asString, Client, RedisReplyError } from "../src/main.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const c = await connect(url);
@@ -83,6 +83,17 @@ if (sentinelPort !== undefined && sentinelPort !== "") {
     println("now primary", s.master.host, s.master.port);
   });
   s.close();
+}
+
+// cluster: route commands by key slot
+const clusterPort = os.getenv("REDIS_CLUSTER_PORT");
+if (clusterPort !== undefined && clusterPort !== "") {
+  const cc = await connectCluster(["redis://127.0.0.1:" + clusterPort]);
+  println(cc.nodes.length, "nodes");
+  await cc.cmd("SET", "cluster:greeting", "hello");
+  println(asString(await cc.cmd("GET", "cluster:greeting"), "GET"));
+  await cc.cmd("DEL", "cluster:greeting");
+  cc.close();
 }
 
 // eval
