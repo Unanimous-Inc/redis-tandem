@@ -1,0 +1,53 @@
+// A Redis URL carries the host, port, credentials, database and protocol
+// number; a scheme this client cannot speak is refused with a typed error
+// rather than silently downgraded.
+
+import { RedisError } from "../../src/main.tdm";
+import { parseUrl } from "../../src/url.tdm";
+
+const plain = parseUrl("redis://127.0.0.1:6379");
+assert(plain.host === "127.0.0.1", "plain host was " + plain.host);
+assert(plain.port === 6379, "plain port was " + String(plain.port));
+assert(plain.db === 0, "plain db was " + String(plain.db));
+assert(plain.protocol === 2, "plain protocol was " + String(plain.protocol));
+assert(plain.username === "" && plain.password === "", "plain URL carried credentials");
+
+const full = parseUrl("redis://ada:secret@db.example.com:6380/3?protocol=3");
+assert(full.host === "db.example.com", "full host was " + full.host);
+assert(full.port === 6380, "full port was " + String(full.port));
+assert(full.db === 3, "full db was " + String(full.db));
+assert(full.username === "ada", "full username was " + full.username);
+assert(full.password === "secret", "full password was " + full.password);
+assert(full.protocol === 3, "full protocol was " + String(full.protocol));
+
+// A URL with only a password keeps the empty username.
+const passOnly = parseUrl("redis://:secret@cache:6379");
+assert(passOnly.username === "", "password-only username was " + passOnly.username);
+assert(passOnly.password === "secret", "password-only password was " + passOnly.password);
+assert(passOnly.host === "cache", "password-only host was " + passOnly.host);
+
+// A bracketed IPv6 host keeps its brackets and still finds the port.
+const v6 = parseUrl("redis://[::1]:6380/1");
+assert(v6.host === "[::1]", "IPv6 host was " + v6.host);
+assert(v6.port === 6380, "IPv6 port was " + String(v6.port));
+assert(v6.db === 1, "IPv6 db was " + String(v6.db));
+
+// TLS is refused, not downgraded.
+try {
+  parseUrl("rediss://cache:6379");
+  assert(false, "rediss:// was accepted");
+} catch (e) {
+  assert(e is RedisError, "rediss refusal was not a RedisError: " + String(e));
+  assert(e is RedisError ? e.code === "TLS" : false, "rediss code was " + (e is RedisError ? e.code : "?"));
+}
+
+// An unknown scheme is refused too.
+try {
+  parseUrl("http://cache:6379");
+  assert(false, "an unknown scheme was accepted");
+} catch (e) {
+  assert(e is RedisError, "unknown scheme was not a RedisError: " + String(e));
+  assert(e is RedisError ? e.code === "URL" : false, "unknown scheme code was " + (e is RedisError ? e.code : "?"));
+}
+
+println("0010-url-parses-and-refuses-tls ok");
