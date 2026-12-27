@@ -1,0 +1,52 @@
+// Subscriptions on a RESP3 connection and pattern subscriptions against a real
+// server: messages arrive as pushes, and a pattern matches the channel.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0222:");
+const channel = p + "news";
+const pattern = p + "news.*";
+const publisher = await connect(redisUrl());
+
+// RESP3: the subscription connection negotiates HELLO 3 and reads pushes.
+const c3 = await connect(redisUrl() + "?protocol=3");
+const seen: string[] = [];
+const sub = await c3.subscribe([channel], (ch: string, msg: string): void => {
+  seen.push(ch + "=" + msg);
+});
+const receivers = await publisher.publish(channel, "one");
+assert(receivers >= 1, "no subscriber received the RESP3 message");
+await delay(100);
+assert(seen.length === 1, "the RESP3 subscriber saw " + seen.length + " messages: " + seen.join(","));
+assert(seen[0] === channel + "=one", "the RESP3 message was " + seen[0]);
+assert(sub.delivered === 1, "the RESP3 subscription counted " + sub.delivered);
+sub.close();
+
+// Pattern subscription on the same RESP3 client.
+const matched: string[] = [];
+const psub = await c3.psubscribe([pattern], (pat: string, ch: string, msg: string): void => {
+  matched.push(pat + "|" + ch + "=" + msg);
+});
+await publisher.publish(p + "news.one", "two");
+await delay(100);
+assert(matched.length === 1, "the RESP3 pattern subscriber saw " + matched.length + " messages");
+assert(matched[0] === pattern + "|" + p + "news.one=two", "the RESP3 pattern message was " + matched[0]);
+psub.close();
+
+// Pattern subscription on a RESP2 connection.
+const c2 = await connect(redisUrl());
+const matched2: string[] = [];
+const psub2 = await c2.psubscribe([pattern], (pat: string, ch: string, msg: string): void => {
+  matched2.push(pat + "|" + ch + "=" + msg);
+});
+await publisher.publish(p + "news.two", "three");
+await delay(100);
+assert(matched2.length === 1, "the RESP2 pattern subscriber saw " + matched2.length + " messages");
+assert(matched2[0] === pattern + "|" + p + "news.two=three", "the RESP2 pattern message was " + matched2[0]);
+psub2.close();
+
+c3.close();
+c2.close();
+publisher.close();
+println("0222-resp3-and-pattern-subscriptions ok");
