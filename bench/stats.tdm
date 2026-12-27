@@ -1,0 +1,56 @@
+// The arithmetic and parsing a benchmark needs: a rate from a count and a
+// duration, a ratio between two rates, and the rows of redis-benchmark's CSV.
+
+export class BenchmarkRow {
+  test: string = "";
+  rps: number = 0;
+
+  constructor(test: string = "", rps: number = 0) {
+    this.test = test;
+    this.rps = rps;
+  }
+}
+
+// Commands per second for `count` commands that took `ms` milliseconds.
+export fn opsPerSecond(count: number, ms: number): number {
+  if (ms <= 0) return 0;
+  return count * 1000 / ms;
+}
+
+// `a` as a fraction of `b`; zero when `b` is zero.
+export fn ratio(a: number, b: number): number {
+  if (b <= 0) return 0;
+  return a / b;
+}
+
+// One decimal place, for a rate or a ratio in a table.
+export fn formatRate(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return String(rounded);
+}
+
+// The rows of `redis-benchmark --csv`: a header line, then one line per test
+// with the test name and its requests per second in the first two columns.
+export fn parseBenchmarkCsv(text: string): BenchmarkRow[] {
+  const out: BenchmarkRow[] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line === "") continue;
+    const fields = line.split(",");
+    if (fields.length < 2) continue;
+    const test = unquote(fields[0]);
+    const rps = Number(unquote(fields[1]));
+    if (test === "test" || rps !== rps) continue;
+    out.push(new BenchmarkRow(test, rps));
+  }
+  return out;
+}
+
+fn unquote(field: string): string {
+  const f = field.trim();
+  if (f.length >= 2 && f.startsWith("\"") && f.endsWith("\"")) {
+    return f.slice(1, f.length - 1);
+  }
+  return f;
+}
