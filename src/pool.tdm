@@ -131,9 +131,9 @@ export class Pool {
       return c;
     }
     this.waited++;
-    const waited: any = await new Promise((resolve: any, reject: any): void => {
-      this.waiters.push({ resolve: resolve, reject: reject });
-    });
+    const w: any = Promise.withResolvers();
+    this.waiters.push({ resolve: w.resolve, reject: w.reject });
+    const waited: any = await w.promise;
     if (waited !== null) this.acquired++;
     return waited;
   }
