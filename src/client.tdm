@@ -73,6 +73,12 @@ export interface XTrimOptions {
   limit?: number;
 }
 
+export interface XGroupReadOptions {
+  count?: number;
+  block?: number;
+  noack?: boolean;
+}
+
 // One page of a SCAN: the cursor to ask with next, and the keys this page
 // carried. The cursor is opaque text; "0" is where every scan starts and ends.
 export class ScanPage {
@@ -723,6 +729,28 @@ export class Client {
   async xgroupDestroy(key: string, group: string): boolean {
     const r = await this.call(["XGROUP", "DESTROY", key, group]);
     return asNumber(r, "XGROUP") === 1;
+  }
+
+  // Read as a member of a group: `>` asks for entries never delivered to the
+  // group, any other id asks for this consumer's pending entries. NOACK
+  // delivers without adding the entry to the pending list.
+  async xreadgroup(group: string, consumer: string, streams: any, options: XGroupReadOptions = {}): StreamRead[] {
+    const args: any[] = ["XREADGROUP", "GROUP", group, consumer];
+    if (options.count !== undefined) {
+      args.push("COUNT");
+      args.push(String(options.count));
+    }
+    if (options.block !== undefined) {
+      args.push("BLOCK");
+      args.push(String(options.block));
+    }
+    if (options.noack === true) args.push("NOACK");
+    args.push("STREAMS");
+    const names = Object.keys(streams);
+    for (let i = 0; i < names.length; i++) args.push(names[i]);
+    for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
+    const r = await this.conn.call(args as Value[]);
+    return streamReads(r, "XREADGROUP");
   }
 
   // ---- transactions -------------------------------------------------------
