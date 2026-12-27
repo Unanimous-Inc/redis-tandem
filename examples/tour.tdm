@@ -2,7 +2,7 @@
 //
 //   tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 
-import { connect, connectSentinel, connectCluster, asString, Client, RedisReplyError } from "../src/main.tdm";
+import { connect, connectSentinel, connectCluster, asString, Client, Pool, RedisReplyError } from "../src/main.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const c = await connect(url);
@@ -95,6 +95,18 @@ if (clusterPort !== undefined && clusterPort !== "") {
   await cc.cmd("DEL", "cluster:greeting");
   cc.close();
 }
+
+// stats: what the connection and the pool have done
+const stats = c.stats();
+println(stats.commands, "commands", stats.replies, "replies");
+const pool = new Pool(url, 2);
+await pool.withClient(async (conn): string => {
+  const r = await conn.call(["PING"]);
+  return r.kind;
+});
+const ps = pool.stats();
+println(ps.acquired, "acquired", ps.reused, "reused", ps.opened, "opened");
+pool.close();
 
 // eval
 println(await c.eval("return ARGV[1]", [], ["hi"]));
