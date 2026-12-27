@@ -1260,6 +1260,7 @@ export class Subscription {
   handler: any;
   closed: boolean = false;
   channels: string[] = [];
+  patterns: string[] = [];
   received: any[] = [];
   delivered: number = 0;
 
@@ -1328,6 +1329,21 @@ export class Subscription {
   async unsubscribe(channels: string[] = []): void {
     const args: any[] = ["UNSUBSCRIBE"];
     for (let i = 0; i < channels.length; i++) args.push(channels[i]);
+    this.conn.write(args as Value[]);
+  }
+
+  // Add glob patterns to an existing subscription. A message on a matching
+  // channel arrives as a pattern message carrying the pattern, the channel
+  // and the message.
+  async psubscribe(patterns: string[]): void {
+    const args: any[] = ["PSUBSCRIBE"];
+    for (let i = 0; i < patterns.length; i++) args.push(patterns[i]);
+    this.conn.write(args as Value[]);
+  }
+
+  async punsubscribe(patterns: string[] = []): void {
+    const args: any[] = ["PUNSUBSCRIBE"];
+    for (let i = 0; i < patterns.length; i++) args.push(patterns[i]);
     this.conn.write(args as Value[]);
   }
 
