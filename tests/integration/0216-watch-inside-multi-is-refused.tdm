@@ -1,0 +1,26 @@
+// WATCH inside MULTI is refused by the server, and the transaction can still
+// be discarded.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0216:");
+const key = p + "account";
+const c = await connect(redisUrl());
+await c.set(key, "1");
+
+const tx = await c.multi();
+await tx.set(key, "2");
+try {
+  await c.watch(key);
+  assert(false, "WATCH inside MULTI was accepted");
+} catch (e) {
+  assert(e is RedisReplyError, "the refusal was not a RedisReplyError: " + String(e));
+  assert(e is RedisReplyError ? e.code === "ERR" : false, "the refusal code was " + (e is RedisReplyError ? e.code : "?"));
+}
+await tx.discard();
+assert(await c.get(key) === "1", "a discarded transaction wrote its key");
+
+await c.del(key);
+c.close();
+println("0216-watch-inside-multi-is-refused ok");

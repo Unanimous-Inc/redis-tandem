@@ -109,12 +109,28 @@ hundred.
 const tx = await c.multi();
 await tx.set("account", "10");
 await tx.incr("account");
-const results = await tx.exec();        // ["OK", 11]
+const results = await tx.exec();        // ["OK", 11], or null when a watched key changed
 ```
 
 A command Redis refuses while the transaction runs comes back as a
 `RedisReplyError` at its own position in `results`; the commands that succeeded
 stay applied. `await tx.discard()` throws the queue away.
+
+### watch: optimistic locking
+
+```tandem
+await c.watch("account");
+await c.set("account", "99");
+const watched = await c.multi();
+await watched.set("account", "100");
+println((await watched.exec()) === null);   // true: the key changed after WATCH
+```
+
+`watch` marks keys; if any of them changes before EXEC, the transaction is
+aborted and `exec()` answers `null` instead of the results. `unwatch()` clears
+the marks, and EXEC or DISCARD clears them too. `watch` with no keys raises
+`RedisError` with code `ARGS`, and a server that refuses WATCH raises
+`RedisReplyError`.
 
 ### pub/sub
 
@@ -172,7 +188,7 @@ survived it.
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
 | scanning | `scan`, `scanAll` |
-| transactions | `multi`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
+| transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |

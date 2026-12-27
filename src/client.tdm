@@ -871,6 +871,26 @@ export class Client {
 
   // ---- transactions -------------------------------------------------------
 
+  // WATCH marks keys: if any of them changes before EXEC, the transaction is
+  // aborted and exec() answers null. The marks last until EXEC, DISCARD or
+  // UNWATCH, whichever comes first.
+  async watch(...keys: string[]): void {
+    if (keys.length === 0) {
+      throw new RedisError("watch needs at least one key", "ARGS", "WATCH", true);
+    }
+    const args: any[] = ["WATCH"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    const r = await this.call(args);
+    asString(r, "WATCH");
+  }
+
+  // Clear every key WATCH marked, so the next EXEC runs whatever happened to
+  // them.
+  async unwatch(): void {
+    const r = await this.call(["UNWATCH"]);
+    asString(r, "UNWATCH");
+  }
+
   // MULTI, then commands on the transaction, then EXEC. A command that fails
   // while the transaction runs does not roll the others back: Redis keeps what
   // succeeded, and the failure is the entry at that position in the answer.
@@ -1152,10 +1172,11 @@ export class Transaction {
 
   // EXEC: one answer per queued command, in order. A command Redis refused at
   // run time is a RedisReplyError at its own position; the commands that
-  // succeeded stay applied.
-  async exec(): any[] {
+  // succeeded stay applied. When a key WATCH marked changed before EXEC, the
+  // transaction is aborted and the answer is null.
+  async exec(): any[] | null {
     const r = await this.conn.call(["EXEC"]);
-    if (r.kind === "null") return [];
+    if (r.kind === NULL) return null;
     const items = asArray(r, "EXEC");
     const out: any[] = [];
     for (let i = 0; i < items.length; i++) {

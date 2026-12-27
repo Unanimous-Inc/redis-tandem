@@ -1,0 +1,34 @@
+// A transaction aborts when another client changes a key it WATCHed: EXEC
+// answers null and the other client's write stays.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0212:");
+const key = p + "account";
+const c1 = await connect(redisUrl());
+const c2 = await connect(redisUrl());
+await c1.set(key, "10");
+
+await c1.watch(key);
+const seen = (await c1.get(key)) ?? "";
+assert(seen === "10", "the watched read was " + seen);
+await c2.set(key, "11");
+
+const tx = await c1.multi();
+await tx.set(key, String(Number(seen) + 1));
+const aborted = await tx.exec();
+assert(aborted === null, "EXEC was not aborted: " + String(aborted));
+assert(await c1.get(key) === "11", "the aborted transaction overwrote the other client's write");
+
+// EXEC cleared the watch, so the next transaction runs.
+const tx2 = await c1.multi();
+await tx2.set(key, "12");
+const results = await tx2.exec();
+assert(results !== null && results.length === 1 && results[0] === "OK", "the transaction after an abort did not run");
+assert(await c1.get(key) === "12", "the transaction after an abort did not write");
+
+await c1.del(key);
+c1.close();
+c2.close();
+println("0212-watch-aborts-when-another-client-changes ok");

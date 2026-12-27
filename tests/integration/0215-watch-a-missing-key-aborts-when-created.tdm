@@ -1,0 +1,24 @@
+// A key that does not exist can be WATCHed; creating it before EXEC aborts
+// the transaction.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0215:");
+const key = p + "missing";
+const c1 = await connect(redisUrl());
+const c2 = await connect(redisUrl());
+await c1.del(key);
+
+await c1.watch(key);
+await c2.set(key, "created");
+const tx = await c1.multi();
+await tx.set(key, "from-transaction");
+const aborted = await tx.exec();
+assert(aborted === null, "EXEC was not aborted: " + String(aborted));
+assert(await c1.get(key) === "created", "the aborted transaction overwrote the created key");
+
+await c1.del(key);
+c1.close();
+c2.close();
+println("0215-watch-a-missing-key-aborts-when-created ok");
