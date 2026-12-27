@@ -1,4 +1,7 @@
-# The redis package manifest: a Redis client written in Tandem.
+# The redis-tandem package manifest: a Redis client written in Tandem.
 # Install and build information is in loki.toon beside this file.
-name = "redis"
-loki = "loki.toon"
+name     = "redis-tandem"
+version  = "0.1.0"
+compiler = "4.13.0"
+source   = "Unanimous-Inc/redis-tandem"
+loki     = "loki.toon"
