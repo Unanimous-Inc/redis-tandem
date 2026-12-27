@@ -753,6 +753,70 @@ export class Client {
     return streamReads(r, "XREADGROUP");
   }
 
+  async xack(key: string, group: string, ...ids: string[]): number {
+    const args: any[] = ["XACK", key, group];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XACK");
+    return n === null ? 0 : n;
+  }
+
+  // The summary form: how many entries are pending, the smallest and largest
+  // ids, and how many each consumer holds.
+  async xpending(key: string, group: string): XPendingSummary {
+    const r = await this.call(["XPENDING", key, group]);
+    const items = asArray(r, "XPENDING");
+    const out = new XPendingSummary();
+    if (items.length > 0) {
+      const n = asNumber(items[0], "XPENDING");
+      out.count = n === null ? 0 : n;
+    }
+    if (items.length > 1) out.minId = asString(items[1], "XPENDING");
+    if (items.length > 2) out.maxId = asString(items[2], "XPENDING");
+    if (items.length > 3) {
+      const list = asArray(items[3], "XPENDING");
+      for (let i = 0; i < list.length; i++) {
+        const pair = asArray(list[i], "XPENDING");
+        const name = pair.length > 0 ? asString(pair[0], "XPENDING") : null;
+        const count = pair.length > 1 ? asNumber(pair[1], "XPENDING") : null;
+        out.consumers.push({ name: name === null ? "" : name, count: count === null ? 0 : count });
+      }
+    }
+    return out;
+  }
+
+  // The extended form: one row per pending entry with its consumer, idle time
+  // and delivery count, optionally filtered to one consumer.
+  async xpendingRange(key: string, group: string, start: string = "-", end: string = "+", count: number = 10, consumer: string = ""): PendingEntry[] {
+    const args: any[] = ["XPENDING", key, group, start, end, String(count)];
+    if (consumer !== "") args.push(consumer);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "XPENDING");
+    const out: PendingEntry[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const row = asArray(items[i], "XPENDING");
+      const e = new PendingEntry();
+      if (row.length > 0) {
+        const id = asString(row[0], "XPENDING");
+        e.id = id === null ? "" : id;
+      }
+      if (row.length > 1) {
+        const c = asString(row[1], "XPENDING");
+        e.consumer = c === null ? "" : c;
+      }
+      if (row.length > 2) {
+        const idle = asNumber(row[2], "XPENDING");
+        e.idle = idle === null ? 0 : idle;
+      }
+      if (row.length > 3) {
+        const d = asNumber(row[3], "XPENDING");
+        e.deliveries = d === null ? 0 : d;
+      }
+      out.push(e);
+    }
+    return out;
+  }
+
   // ---- transactions -------------------------------------------------------
 
   // MULTI, then commands on the transaction, then EXEC. A command that fails
