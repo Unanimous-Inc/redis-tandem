@@ -426,7 +426,9 @@ requests <n> pipeline <p> load <1m> <5m> <15m>
 ```
 
 The numbers are only comparable at the same load and request count, which is
-why the load average is printed with them. `bench/compare.tdm` needs
+why the load average is printed with them. [`docs/benchmark.md`](docs/benchmark.md)
+records a run against `redis:8-alpine` with the numbers and the load it saw.
+`bench/compare.tdm` needs
 `redis-benchmark` on `PATH` (the `redis-tools` package); without it, it prints
 the client's own rates, says so, and exits non-zero. CI installs `redis-tools`
 and runs a short comparison (`2000` requests, pipeline `16`) against the
