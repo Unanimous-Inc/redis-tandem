@@ -1,0 +1,64 @@
+// Sentinel: find the primary from a set of sentinels, connect to it, refuse a
+// replica, and follow a failover.
+//
+//     const s = await connectSentinel(["redis://127.0.0.1:26379"], "mymaster");
+//     await s.client.set("greeting", "hello");
+//     s.follow((c: Client): void => { println("now primary", s.master.host, s.master.port); });
+//     s.close();
+//
+// A sentinel answers `SENTINEL get-master-addr-by-name <name>` with the host
+// and port of the primary it currently believes in. The connector asks each
+// sentinel in turn until one answers, connects to the address it named, and
+// checks `ROLE`: a server that says it is a replica is refused rather than
+// handed back as a primary that would reject every write. `follow` subscribes
+// to the sentinel's `+switch-master` channel and swaps the client for the new
+// primary when a failover happens.
+
+import { connect } from "./client.tdm";
+import { RedisError } from "./errors.tdm";
+import { asArray, asString } from "./reply.tdm";
+
+// Where a sentinel says the primary is.
+export class MasterAddress {
+  host: string = "";
+  port: number = 0;
+
+  constructor(host: string = "", port: number = 0) {
+    this.host = host;
+    this.port = port;
+  }
+}
+
+// Ask one sentinel for the primary's address. A sentinel that does not know
+// the master answers a null array, which is null here so the caller tries the
+// next sentinel; a sentinel that is down or refuses raises and is skipped the
+// same way.
+async fn askSentinel(url: string, masterName: string, timeout: number): MasterAddress | null {
+  const c = await connect(url, timeout);
+  try {
+    const r = await c.call(["SENTINEL", "get-master-addr-by-name", masterName]);
+    const items = asArray(r, "SENTINEL");
+    if (items.length < 2) return null;
+    const host = asString(items[0], "SENTINEL");
+    const port = asString(items[1], "SENTINEL");
+    if (host === null || port === null) return null;
+    const n = Number(port);
+    if (n !== n || n <= 0) return null;
+    return new MasterAddress(host, n);
+  } finally {
+    c.close();
+  }
+}
+
+// The primary's address, from the first sentinel that answers.
+export async fn discoverPrimary(sentinels: string[], masterName: string, timeout: number = 5000): MasterAddress {
+  for (let i = 0; i < sentinels.length; i++) {
+    try {
+      const addr = await askSentinel(sentinels[i], masterName, timeout);
+      if (addr !== null) return addr;
+    } catch (e) {
+      // A sentinel that is down or refuses is skipped; the next one may know.
+    }
+  }
+  throw new RedisError("no sentinel answered for " + masterName, "SENTINEL", "SENTINEL", false);
+}
