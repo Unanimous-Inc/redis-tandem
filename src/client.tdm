@@ -61,6 +61,11 @@ export interface XAddOptions {
   nomkstream?: boolean;
 }
 
+export interface XReadOptions {
+  count?: number;
+  block?: number;
+}
+
 // One page of a SCAN: the cursor to ask with next, and the keys this page
 // carried. The cursor is opaque text; "0" is where every scan starts and ends.
 export class ScanPage {
@@ -641,6 +646,28 @@ export class Client {
     }
     const r = await this.conn.call(args as Value[]);
     return streamEntries(r, "XREVRANGE");
+  }
+
+  // Read entries after the id given for each stream: `streams` maps a stream
+  // name to the id to start after (`0` for the whole stream, `$` for only what
+  // arrives next). BLOCK waits that many milliseconds for new entries and
+  // answers an empty list when none arrived.
+  async xread(streams: any, options: XReadOptions = {}): StreamRead[] {
+    const args: any[] = ["XREAD"];
+    if (options.count !== undefined) {
+      args.push("COUNT");
+      args.push(String(options.count));
+    }
+    if (options.block !== undefined) {
+      args.push("BLOCK");
+      args.push(String(options.block));
+    }
+    args.push("STREAMS");
+    const names = Object.keys(streams);
+    for (let i = 0; i < names.length; i++) args.push(names[i]);
+    for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
+    const r = await this.conn.call(args as Value[]);
+    return streamReads(r, "XREAD");
   }
 
   // ---- transactions -------------------------------------------------------
