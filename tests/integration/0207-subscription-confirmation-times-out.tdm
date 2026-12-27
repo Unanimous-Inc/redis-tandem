@@ -1,0 +1,28 @@
+// A subscription confirmation is bounded by the client's timeout: a server
+// paused with CLIENT PAUSE does not confirm within the deadline, and the
+// caller gets RedisTimeoutError instead of waiting for the pause to end.
+
+import { connect, asString, RedisTimeoutError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0207:");
+const control = await connect(redisUrl());
+const paused = await control.call(["CLIENT", "PAUSE", "800", "ALL"]);
+assert(asString(paused, "CLIENT PAUSE") === "OK", "CLIENT PAUSE answered " + String(asString(paused, "CLIENT PAUSE")));
+
+const c = await connect(redisUrl(), 200);
+const started = Date.now();
+try {
+  await c.subscribe([p + "news"]);
+  assert(false, "a paused server confirmed a subscription");
+} catch (e) {
+  const took = Date.now() - started;
+  assert(e is RedisTimeoutError, "the failure was not a RedisTimeoutError: " + String(e));
+  assert(e is RedisTimeoutError ? e.ms === 200 : false, "the timeout was " + (e is RedisTimeoutError ? String(e.ms) : "?"));
+  assert(took < 700, "the timeout took " + took + " ms for a 200 ms timeout");
+}
+c.close();
+await delay(900);
+assert(await control.ping() === "PONG", "the control connection did not recover after the pause");
+control.close();
+println("0207-subscription-confirmation-times-out ok");
