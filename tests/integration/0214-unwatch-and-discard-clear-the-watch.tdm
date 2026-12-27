@@ -1,0 +1,37 @@
+// UNWATCH and DISCARD clear the marks, so a change after either does not
+// abort the next transaction.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0214:");
+const key = p + "account";
+const c1 = await connect(redisUrl());
+const c2 = await connect(redisUrl());
+await c1.set(key, "10");
+
+await c1.watch(key);
+await c2.set(key, "11");
+await c1.unwatch();
+const tx = await c1.multi();
+await tx.set(key, "12");
+const results = await tx.exec();
+assert(results !== null && results.length === 1 && results[0] === "OK", "UNWATCH did not clear the watch");
+assert(await c1.get(key) === "12", "the transaction after UNWATCH did not write");
+
+// DISCARD clears the watch too.
+await c1.watch(key);
+await c2.set(key, "13");
+const tx2 = await c1.multi();
+await tx2.set(key, "14");
+await tx2.discard();
+const tx3 = await c1.multi();
+await tx3.set(key, "15");
+const results3 = await tx3.exec();
+assert(results3 !== null && results3.length === 1 && results3[0] === "OK", "DISCARD did not clear the watch");
+assert(await c1.get(key) === "15", "the transaction after DISCARD did not write");
+
+await c1.del(key);
+c1.close();
+c2.close();
+println("0214-unwatch-and-discard-clear-the-watch ok");
