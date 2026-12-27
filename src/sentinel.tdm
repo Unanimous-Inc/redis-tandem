@@ -14,7 +14,7 @@
 // to the sentinel's `+switch-master` channel and swaps the client for the new
 // primary when a failover happens.
 
-import { Client, connect } from "./client.tdm";
+import { Client, Subscription, connect } from "./client.tdm";
 import { RedisError } from "./errors.tdm";
 import { asArray, asString } from "./reply.tdm";
 
@@ -100,6 +100,7 @@ export class SentinelClient {
   timeout: number = 5000;
   master: MasterAddress = new MasterAddress();
   client: Client;
+  subscription: Subscription | null = null;
 
   constructor(client: Client, sentinels: string[], masterName: string, timeout: number) {
     this.client = client;
@@ -122,6 +123,54 @@ export class SentinelClient {
     this.master = addr;
     old.close();
     return next;
+  }
+
+  // Watch the sentinels for `+switch-master` and reconnect to the new primary
+  // when it fires. The handler is called with the new client; without one the
+  // new client is still installed on `this.client`.
+  async follow(handler: any = null): void {
+    const current = this.subscription;
+    if (current !== null && !current.closed) return;
+    const onMessage = (channel: string, message: string): void => {
+      if (channel !== "+switch-master") return;
+      this.handleSwitch(message, handler);
+    };
+    let sub: Subscription | null = null;
+    for (let i = 0; i < this.sentinels.length && sub === null; i++) {
+      try {
+        const sentinel = await connect(this.sentinels[i], this.timeout);
+        sub = await sentinel.subscribe(["+switch-master"], onMessage);
+        sentinel.close();
+      } catch (e) {
+        sub = null;
+      }
+    }
+    if (sub === null) {
+      throw new RedisError("no sentinel accepted the switch subscription", "SENTINEL", "SUBSCRIBE", false);
+    }
+    this.subscription = sub;
+  }
+
+  // `+switch-master <name> <old-ip> <old-port> <new-ip> <new-port>`: connect to
+  // the new primary, swap it in, and close the old one.
+  private async handleSwitch(message: string, handler: any): void {
+    const parts = message.split(" ");
+    if (parts.length < 5) return;
+    if (parts[0] !== this.masterName) return;
+    const host = parts[3];
+    const port = Number(parts[4]);
+    if (port !== port || port <= 0) return;
+    const addr = new MasterAddress(host, port);
+    try {
+      const next = await connectAddress(addr, this.timeout);
+      const old = this.client;
+      this.client = next;
+      this.master = addr;
+      old.close();
+      if (handler !== null) handler(next);
+    } catch (e) {
+      // The new primary is not reachable yet; refresh() or the next switch retries.
+    }
   }
 }
 
