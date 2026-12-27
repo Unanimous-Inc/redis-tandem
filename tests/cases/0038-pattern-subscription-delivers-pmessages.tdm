@@ -1,0 +1,46 @@
+// A pattern subscription on a RESP2 connection: PSUBSCRIBE is confirmed, a
+// matching channel arrives as a pmessage carrying the pattern, the channel and
+// the message, and PUNSUBSCRIBE is written without closing the subscription.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const main = await srv.accept();
+  const peer = await srv.accept();
+  const cmd = peer.command();
+  assert(cmd[0] === "PSUBSCRIBE" && cmd[1] === "news.*", "the server read " + cmd.join(" "));
+  peer.send("*3\r\n$10\r\npsubscribe\r\n$6\r\nnews.*\r\n:1\r\n");
+  peer.send("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.one\r\n$5\r\nhello\r\n");
+
+  const unsub = peer.command();
+  assert(unsub[0] === "PUNSUBSCRIBE" && unsub[1] === "news.*", "the server read " + unsub.join(" "));
+  peer.send("*3\r\n$12\r\npunsubscribe\r\n$6\r\nnews.*\r\n:0\r\n");
+  peer.send("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.two\r\n$5\r\nagain\r\n");
+  await delay(100);
+  peer.close();
+  main.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+const seen: string[] = [];
+const sub = await c.psubscribe(["news.*"], (pattern: string, channel: string, message: string): void => {
+  seen.push(pattern + "|" + channel + "=" + message);
+});
+await delay(100);
+sub.punsubscribe(["news.*"]);
+await delay(200);
+assert(seen.length === 2, "the pattern subscriber saw " + seen.length + " messages: " + seen.join(","));
+assert(seen[0] === "news.*|news.one=hello", "the first pattern message was " + seen[0]);
+assert(seen[1] === "news.*|news.two=again", "the message after the punsubscribe confirmation was " + seen[1]);
+assert(sub.delivered === 2, "the subscription counted " + sub.delivered);
+assert(sub.patterns.length === 1 && sub.patterns[0] === "news.*", "the subscription recorded " + sub.patterns.join(","));
+assert(sub.received[0].pattern === "news.*" && sub.received[0].channel === "news.one" && sub.received[0].message === "hello", "the queued pattern message was " + String(sub.received[0].message));
+assert(sub.closed === false, "the subscription closed on a pmessage");
+sub.close();
+c.close();
+srv.close();
+await serving;
+println("0038-pattern-subscription-delivers-pmessages ok");
