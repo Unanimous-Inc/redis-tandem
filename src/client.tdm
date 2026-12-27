@@ -1371,6 +1371,7 @@ export class Cache {
   listener: Connection;
   entries: any = {};
   stats: CacheStats = new CacheStats();
+  generation: number = 0;
   closed: boolean = false;
 
   constructor(client: Client, listener: Connection) {
@@ -1394,8 +1395,11 @@ export class Cache {
       return this.entries[key];
     }
     this.stats.misses++;
+    const gen = this.generation;
     const value = await this.client.get(key);
-    this.entries[key] = value;
+    if (gen === this.generation) {
+      this.entries[key] = value;
+    }
     return value;
   }
 
@@ -1444,6 +1448,7 @@ export class Cache {
     const kind = asString(items[0], "");
     if (kind !== "invalidate") return;
     this.stats.invalidations++;
+    this.generation++;
     if (items.length < 2) return;
     const payload = items[1];
     if (payload.kind === NULL) {
