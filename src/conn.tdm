@@ -277,6 +277,7 @@ export class Connection {
         this.closed = true;
         throw new RedisConnectionError("EOF: the server closed the connection", "EOF", command);
       }
+      this.stats.bytesReceived += bytes.length;
       this.parser.feed(bytes);
       return;
     }
@@ -288,11 +289,15 @@ export class Connection {
     const first: any = await Promise.race([reader, timer]);
     if (first === null) {
       this.closed = true;
+      this.stats.timeouts++;
       // Shutting the socket down is what releases the coroutine in `recv`; it
       // answers 0 bytes, which the handler below has already given up on.
       net.shutdown(fd, "both");
       reader.then((bytes: number[]): void => {
-        if (bytes.length > 0) this.parser.feed(bytes);
+        if (bytes.length > 0) {
+          this.stats.bytesReceived += bytes.length;
+          this.parser.feed(bytes);
+        }
       });
       throw new RedisTimeoutError("no reply within " + this.timeout + " ms", this.timeout, command);
     }
@@ -301,6 +306,7 @@ export class Connection {
       this.closed = true;
       throw new RedisConnectionError("the server closed the connection", "EOF", command);
     }
+    this.stats.bytesReceived += bytes.length;
     this.parser.feed(bytes);
   }
 
