@@ -948,6 +948,9 @@ export class Client {
   // invalidation pushes, and this connection is told to redirect them to it.
   // `get` answers from the local map until an invalidation evicts the key.
   async cache(options: CacheOptions = {}): Cache {
+    if (options.prefixes !== undefined && options.prefixes.length > 0 && options.bcast !== true) {
+      throw new RedisError("cache prefixes need bcast", "ARGS", "CLIENT", true);
+    }
     const o: ConnectOptions = {};
     if (this.options.host !== undefined) o.host = this.options.host;
     if (this.options.port !== undefined) o.port = this.options.port;
@@ -974,7 +977,7 @@ export class Client {
       }
       const r = await this.call(args);
       asString(r, "CLIENT");
-      const cache = new Cache(this, listener);
+      const cache = new Cache(this, listener, options.prefixes === undefined ? [] : options.prefixes);
       cache.start();
       return cache;
     } catch (e) {
@@ -1369,14 +1372,16 @@ export class CacheStats {
 export class Cache {
   client: Client;
   listener: Connection;
+  prefixes: string[] = [];
   entries: any = {};
   stats: CacheStats = new CacheStats();
   generation: number = 0;
   closed: boolean = false;
 
-  constructor(client: Client, listener: Connection) {
+  constructor(client: Client, listener: Connection, prefixes: string[] = []) {
     this.client = client;
     this.listener = listener;
+    this.prefixes = prefixes;
   }
 
   // Start the listener loop that reads invalidation pushes.
@@ -1385,22 +1390,32 @@ export class Cache {
     this.listen();
   }
 
-  // The cached value, or a read through the client.
+  // The cached value, or a read through the client. A key outside the tracking
+  // prefixes is never stored, because no invalidation can reach it.
   async get(key: string): string | null {
     if (this.closed) {
       throw new RedisError("the cache is closed", "CLOSED", "GET", false);
     }
-    if (this.entries[key] !== undefined) {
+    const cacheable = this.matches(key);
+    if (cacheable && this.entries[key] !== undefined) {
       this.stats.hits++;
       return this.entries[key];
     }
     this.stats.misses++;
     const gen = this.generation;
     const value = await this.client.get(key);
-    if (gen === this.generation) {
+    if (cacheable && gen === this.generation) {
       this.entries[key] = value;
     }
     return value;
+  }
+
+  private matches(key: string): boolean {
+    if (this.prefixes.length === 0) return true;
+    for (let i = 0; i < this.prefixes.length; i++) {
+      if (key.startsWith(this.prefixes[i])) return true;
+    }
+    return false;
   }
 
   // Drop one key from the local map.
