@@ -210,11 +210,16 @@ export class Connection {
       const parsed = this.parser.tryParse(command);
       if (parsed !== null) {
         if (parsed.kind === PUSH) {
+          this.stats.pushes++;
           if (this.capturePush) return parsed;
           this.dispatchPush(parsed);
           continue;
         }
-        if (parsed.isError() && raise) throw replyError(parsed.text, command);
+        this.stats.replies++;
+        if (parsed.isError()) {
+          this.stats.errors++;
+          if (raise) throw replyError(parsed.text, command);
+        }
         return parsed;
       }
       await this.readMore(command);
