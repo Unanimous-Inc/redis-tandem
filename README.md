@@ -19,9 +19,9 @@ rather than quietly downgraded because tandem's `net` has no TLS socket.
 ## Every operation
 
 Each block below is a snippet from [`examples/tour.tdm`](examples/tour.tdm),
-which CI compiles with the rest of the package. (The example files import the
-module by relative path so they compile inside this repository; a program with
-`redis` installed writes the import as `"redis"`.)
+which CI compiles and runs against a Redis service. (The example files import
+the module by relative path so they compile inside this repository; a program
+with `redis` installed writes the import as `"redis"`.)
 
 ### get and set
 
@@ -59,6 +59,27 @@ for (const m of await c.zrange("scores", 0, -1, true)) {
   println(m.member, m.score);
 }
 ```
+
+### a stream
+
+```tandem
+await c.xadd("events", { kind: "click", n: "1" }, { id: "1-0" });
+await c.xadd("events", { kind: "view", n: "2" }, { id: "2-0" });
+println(await c.xlen("events"));        // 2
+for (const e of await c.xrange("events", "-", "+")) {
+  println(e.id, e.fields.kind);
+}
+```
+
+`xadd` takes the fields as an object and an optional id (`*` by default),
+`nomkstream`, and `maxlen` or `minid` with `approximate` and `limit`.
+`xrange` and `xrevrange` answer `StreamEntry` values (`id`, `fields`);
+`xread` takes a map of stream to the id to start after, with `count` and
+`block`, and answers `StreamRead` values. `xdel` and `xtrim` remove entries.
+Consumer groups: `xgroupCreate` (with `mkstream`), `xgroupDestroy`,
+`xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup` (with `count`,
+`block`, `noack`), `xack`, `xpending` (summary), `xpendingRange` (extended
+rows) and `xclaim` (with `idle`, `time`, `retrycount`, `force`, `justid`).
 
 ### scan
 
@@ -148,6 +169,8 @@ survived it.
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop` |
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
+| streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
+| consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
 | scanning | `scan`, `scanAll` |
 | transactions | `multi`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
