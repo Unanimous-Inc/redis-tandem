@@ -2,7 +2,7 @@
 // the length a bulk string announces is its byte count rather than its number
 // of code points.
 
-import { encode, flatten } from "../../src/main.tdm";
+import { encode, encodeInto, flatten } from "../../src/main.tdm";
 import { utf8Encode, utf8Decode } from "../../src/values.tdm";
 
 fn text(chunks: any[]): string {
@@ -14,6 +14,13 @@ assert(text(set) === "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n");
 
 // A command of text arguments is one chunk: one write, not one per part.
 assert(set.length === 1, "a text command was not one chunk: " + set.length);
+
+// Two commands encoded into one list stay two chunks: a pipeline must not
+// copy the whole prefix into one growing string.
+const batch: any[] = [];
+encodeInto(["SET", "a", "1"], batch);
+encodeInto(["SET", "b", "2"], batch);
+assert(batch.length === 2, "a pipeline of two commands was " + batch.length + " chunks");
 
 // A number argument is not a redis argument at all: the caller writes the
 // string it means, so nothing is formatted twice.
