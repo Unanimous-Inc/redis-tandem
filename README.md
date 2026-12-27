@@ -149,7 +149,26 @@ messages arrive. `subscribe` returns once every channel is confirmed; the
 confirmation is bounded by the client's timeout (`connect(url, timeout)`), and
 once every channel is confirmed the subscription waits for messages with no
 deadline. A server that refuses the SUBSCRIBE raises `RedisReplyError` and the
-subscription's connection is closed.
+subscription's connection is closed. On a RESP3 connection
+(`redis://127.0.0.1:6379?protocol=3`) the confirmation and the messages arrive
+as pushes, and the subscription reads them the same way.
+
+`c.psubscribe(patterns, handler)` subscribes to glob patterns on a connection
+of its own; the handler is called with the pattern, the channel and the
+message:
+
+```tandem
+const psub = await c.psubscribe(["news.*"], (pattern: string, channel: string, message: string): void => {
+  println(pattern, channel, message);
+});
+await c.publish("news.one", "hello");   // news.* news.one hello
+psub.close();
+```
+
+`sub.psubscribe(patterns)` and `sub.punsubscribe(patterns)` add and remove
+patterns on an existing subscription, and `sub.unsubscribe(channels)` removes
+channels; the confirmations arrive on the subscription's connection and are
+not delivered as messages.
 
 ### client-side caching
 
@@ -288,7 +307,7 @@ survived it.
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
 | scanning | `scan`, `scanAll` |
 | transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
-| pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
+| pub/sub | `publish`, `subscribe`, `psubscribe`, `sub.unsubscribe`, `sub.psubscribe`, `sub.punsubscribe`, `sub.close` |
 | client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
 | sentinel | `connectSentinel(sentinels, masterName, timeout?)`, `s.client`, `s.master`, `s.refresh()`, `s.follow(handler?)`, `s.close()` |
 | cluster | `connectCluster(seeds, timeout?)`, `cc.cmd(...args)`, `cc.call(args)`, `cc.clientFor(key)`, `cc.slotOf(key)`, `cc.nodes`, `cc.refresh()`, `cc.close()`, `keySlot`, `hashTag`, `crc16` |
