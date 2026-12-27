@@ -12,8 +12,8 @@
 //     c.close();
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
-import { Reply } from "./resp.tdm";
-import { RedisReplyError, replyError } from "./errors.tdm";
+import { Reply, NULL } from "./resp.tdm";
+import { RedisError, RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
 
@@ -50,6 +50,41 @@ export interface ExpireOptions {
   xx?: boolean;
   gt?: boolean;
   lt?: boolean;
+}
+
+export interface XAddOptions {
+  id?: string;
+  maxlen?: number;
+  minid?: string;
+  approximate?: boolean;
+  limit?: number;
+  nomkstream?: boolean;
+}
+
+export interface XReadOptions {
+  count?: number;
+  block?: number;
+}
+
+export interface XTrimOptions {
+  maxlen?: number;
+  minid?: string;
+  approximate?: boolean;
+  limit?: number;
+}
+
+export interface XGroupReadOptions {
+  count?: number;
+  block?: number;
+  noack?: boolean;
+}
+
+export interface XClaimOptions {
+  idle?: number;
+  time?: number;
+  retrycount?: number;
+  force?: boolean;
+  justid?: boolean;
 }
 
 // One page of a SCAN: the cursor to ask with next, and the keys this page
@@ -570,6 +605,270 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // ---- streams ------------------------------------------------------------
+
+  // Append an entry to a stream. The id defaults to `*`, which lets the server
+  // assign one; MAXLEN or MINID trims as the entry is added, and NOMKSTREAM
+  // refuses to create a missing stream instead of answering null.
+  async xadd(key: string, fields: any, options: XAddOptions = {}): string | null {
+    const args: any[] = ["XADD", key];
+    if (options.nomkstream === true) args.push("NOMKSTREAM");
+    if (options.maxlen !== undefined) {
+      args.push("MAXLEN");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(String(options.maxlen));
+      if (options.limit !== undefined) {
+        args.push("LIMIT");
+        args.push(String(options.limit));
+      }
+    } else if (options.minid !== undefined) {
+      args.push("MINID");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(options.minid);
+      if (options.limit !== undefined) {
+        args.push("LIMIT");
+        args.push(String(options.limit));
+      }
+    }
+    args.push(options.id === undefined ? "*" : options.id);
+    const names = Object.keys(fields);
+    for (let i = 0; i < names.length; i++) {
+      args.push(names[i]);
+      args.push(fields[names[i]]);
+    }
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "XADD");
+  }
+
+  async xlen(key: string): number {
+    const r = await this.call(["XLEN", key]);
+    const n = asNumber(r, "XLEN");
+    return n === null ? 0 : n;
+  }
+
+  // Entries from start to end in id order; `-` and `+` are the ends of the
+  // stream. A count of zero or more asks the server for at most that many.
+  async xrange(key: string, start: string = "-", end: string = "+", count: number = -1): StreamEntry[] {
+    const args: any[] = ["XRANGE", key, start, end];
+    if (count >= 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    const r = await this.conn.call(args as Value[]);
+    return streamEntries(r, "XRANGE");
+  }
+
+  // The same entries from the other end: the end id comes first.
+  async xrevrange(key: string, end: string = "+", start: string = "-", count: number = -1): StreamEntry[] {
+    const args: any[] = ["XREVRANGE", key, end, start];
+    if (count >= 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    const r = await this.conn.call(args as Value[]);
+    return streamEntries(r, "XREVRANGE");
+  }
+
+  // Read entries after the id given for each stream: `streams` maps a stream
+  // name to the id to start after (`0` for the whole stream, `$` for only what
+  // arrives next). BLOCK waits that many milliseconds for new entries and
+  // answers an empty list when none arrived.
+  async xread(streams: any, options: XReadOptions = {}): StreamRead[] {
+    const args: any[] = ["XREAD"];
+    if (options.count !== undefined) {
+      args.push("COUNT");
+      args.push(String(options.count));
+    }
+    if (options.block !== undefined) {
+      args.push("BLOCK");
+      args.push(String(options.block));
+    }
+    args.push("STREAMS");
+    const names = Object.keys(streams);
+    for (let i = 0; i < names.length; i++) args.push(names[i]);
+    for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
+    const r = await this.conn.call(args as Value[]);
+    return streamReads(r, "XREAD");
+  }
+
+  async xdel(key: string, ...ids: string[]): number {
+    const args: any[] = ["XDEL", key];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XDEL");
+    return n === null ? 0 : n;
+  }
+
+  // Trim a stream to a length or a minimum id, exactly or approximately, with
+  // an optional LIMIT on how many entries one call may remove.
+  async xtrim(key: string, options: XTrimOptions): number {
+    const args: any[] = ["XTRIM", key];
+    if (options.maxlen !== undefined) {
+      args.push("MAXLEN");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(String(options.maxlen));
+    } else if (options.minid !== undefined) {
+      args.push("MINID");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(options.minid);
+    } else {
+      throw new RedisError("xtrim needs maxlen or minid", "ARGS", "XTRIM", true);
+    }
+    if (options.limit !== undefined) {
+      args.push("LIMIT");
+      args.push(String(options.limit));
+    }
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XTRIM");
+    return n === null ? 0 : n;
+  }
+
+  // ---- consumer groups ----------------------------------------------------
+
+  // Create a consumer group at an id (`$` for only new entries, `0` for the
+  // whole stream). MKSTREAM creates the stream when it does not exist.
+  async xgroupCreate(key: string, group: string, id: string = "$", mkstream: boolean = false): boolean {
+    const args: any[] = ["XGROUP", "CREATE", key, group, id];
+    if (mkstream) args.push("MKSTREAM");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "XGROUP") === "OK";
+  }
+
+  async xgroupDestroy(key: string, group: string): boolean {
+    const r = await this.call(["XGROUP", "DESTROY", key, group]);
+    return asNumber(r, "XGROUP") === 1;
+  }
+
+  // Read as a member of a group: `>` asks for entries never delivered to the
+  // group, any other id asks for this consumer's pending entries. NOACK
+  // delivers without adding the entry to the pending list.
+  async xreadgroup(group: string, consumer: string, streams: any, options: XGroupReadOptions = {}): StreamRead[] {
+    const args: any[] = ["XREADGROUP", "GROUP", group, consumer];
+    if (options.count !== undefined) {
+      args.push("COUNT");
+      args.push(String(options.count));
+    }
+    if (options.block !== undefined) {
+      args.push("BLOCK");
+      args.push(String(options.block));
+    }
+    if (options.noack === true) args.push("NOACK");
+    args.push("STREAMS");
+    const names = Object.keys(streams);
+    for (let i = 0; i < names.length; i++) args.push(names[i]);
+    for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
+    const r = await this.conn.call(args as Value[]);
+    return streamReads(r, "XREADGROUP");
+  }
+
+  async xack(key: string, group: string, ...ids: string[]): number {
+    const args: any[] = ["XACK", key, group];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XACK");
+    return n === null ? 0 : n;
+  }
+
+  // The summary form: how many entries are pending, the smallest and largest
+  // ids, and how many each consumer holds.
+  async xpending(key: string, group: string): XPendingSummary {
+    const r = await this.call(["XPENDING", key, group]);
+    const items = asArray(r, "XPENDING");
+    const out = new XPendingSummary();
+    if (items.length > 0) {
+      const n = asNumber(items[0], "XPENDING");
+      out.count = n === null ? 0 : n;
+    }
+    if (items.length > 1) out.minId = asString(items[1], "XPENDING");
+    if (items.length > 2) out.maxId = asString(items[2], "XPENDING");
+    if (items.length > 3) {
+      const list = asArray(items[3], "XPENDING");
+      for (let i = 0; i < list.length; i++) {
+        const pair = asArray(list[i], "XPENDING");
+        const name = pair.length > 0 ? asString(pair[0], "XPENDING") : null;
+        const count = pair.length > 1 ? asNumber(pair[1], "XPENDING") : null;
+        out.consumers.push({ name: name === null ? "" : name, count: count === null ? 0 : count });
+      }
+    }
+    return out;
+  }
+
+  // The extended form: one row per pending entry with its consumer, idle time
+  // and delivery count, optionally filtered to one consumer.
+  async xpendingRange(key: string, group: string, start: string = "-", end: string = "+", count: number = 10, consumer: string = ""): PendingEntry[] {
+    const args: any[] = ["XPENDING", key, group, start, end, String(count)];
+    if (consumer !== "") args.push(consumer);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "XPENDING");
+    const out: PendingEntry[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const row = asArray(items[i], "XPENDING");
+      const e = new PendingEntry();
+      if (row.length > 0) {
+        const id = asString(row[0], "XPENDING");
+        e.id = id === null ? "" : id;
+      }
+      if (row.length > 1) {
+        const c = asString(row[1], "XPENDING");
+        e.consumer = c === null ? "" : c;
+      }
+      if (row.length > 2) {
+        const idle = asNumber(row[2], "XPENDING");
+        e.idle = idle === null ? 0 : idle;
+      }
+      if (row.length > 3) {
+        const d = asNumber(row[3], "XPENDING");
+        e.deliveries = d === null ? 0 : d;
+      }
+      out.push(e);
+    }
+    return out;
+  }
+
+  // Take over pending entries that have been idle for at least `minIdle`
+  // milliseconds. JUSTID answers the ids only instead of the entries.
+  async xclaim(key: string, group: string, consumer: string, minIdle: number, ids: string[], options: XClaimOptions = {}): any[] {
+    const args: any[] = ["XCLAIM", key, group, consumer, String(minIdle)];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    if (options.idle !== undefined) {
+      args.push("IDLE");
+      args.push(String(options.idle));
+    }
+    if (options.time !== undefined) {
+      args.push("TIME");
+      args.push(String(options.time));
+    }
+    if (options.retrycount !== undefined) {
+      args.push("RETRYCOUNT");
+      args.push(String(options.retrycount));
+    }
+    if (options.force === true) args.push("FORCE");
+    if (options.justid === true) args.push("JUSTID");
+    const r = await this.conn.call(args as Value[]);
+    if (options.justid === true) {
+      const items = asArray(r, "XCLAIM");
+      const out: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const s = asString(items[i], "XCLAIM");
+        out.push(s === null ? "" : s);
+      }
+      return out;
+    }
+    return streamEntries(r, "XCLAIM");
+  }
+
+  async xgroupCreateConsumer(key: string, group: string, consumer: string): boolean {
+    const r = await this.call(["XGROUP", "CREATECONSUMER", key, group, consumer]);
+    return asNumber(r, "XGROUP") === 1;
+  }
+
+  // Remove a consumer and answer how many pending entries it still held.
+  async xgroupDelConsumer(key: string, group: string, consumer: string): number {
+    const r = await this.call(["XGROUP", "DELCONSUMER", key, group, consumer]);
+    const n = asNumber(r, "XGROUP");
+    return n === null ? 0 : n;
+  }
+
   // ---- transactions -------------------------------------------------------
 
   // MULTI, then commands on the transaction, then EXEC. A command that fails
@@ -724,6 +1023,82 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
     const m = asString(items[i], command);
     const s = asString(items[i + 1], command);
     out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+  }
+  return out;
+}
+
+// One entry of a stream: its id and the field/value pairs it carries.
+export class StreamEntry {
+  id: string = "";
+  fields: any = {};
+
+  constructor(id: string = "", fields: any = {}) {
+    this.id = id;
+    this.fields = fields;
+  }
+}
+
+// One stream's share of an XREAD or XREADGROUP answer.
+export class StreamRead {
+  stream: string = "";
+  entries: StreamEntry[] = [];
+
+  constructor(stream: string = "", entries: StreamEntry[] = []) {
+    this.stream = stream;
+    this.entries = entries;
+  }
+}
+
+// One row of the extended XPENDING form.
+export class PendingEntry {
+  id: string = "";
+  consumer: string = "";
+  idle: number = 0;
+  deliveries: number = 0;
+}
+
+// The summary XPENDING form: how many entries are pending, the smallest and
+// largest ids, and how many each consumer holds.
+export class XPendingSummary {
+  count: number = 0;
+  minId: string | null = null;
+  maxId: string | null = null;
+  consumers: any[] = [];
+}
+
+fn fieldsObject(items: Reply[], command: string): any {
+  const out: any = {};
+  for (let i = 0; i + 1 < items.length; i += 2) {
+    const k = asString(items[i], command);
+    const v = asString(items[i + 1], command);
+    out[k === null ? "" : k] = v;
+  }
+  return out;
+}
+
+fn streamEntry(reply: Reply, command: string): StreamEntry {
+  const pair = asArray(reply, command);
+  const id = pair.length > 0 ? asString(pair[0], command) : null;
+  const fields = pair.length > 1 ? fieldsObject(asArray(pair[1], command), command) : {};
+  return new StreamEntry(id === null ? "" : id, fields);
+}
+
+fn streamEntries(reply: Reply, command: string): StreamEntry[] {
+  const items = asArray(reply, command);
+  const out: StreamEntry[] = [];
+  for (let i = 0; i < items.length; i++) out.push(streamEntry(items[i], command));
+  return out;
+}
+
+fn streamReads(reply: Reply, command: string): StreamRead[] {
+  if (reply.kind === NULL) return [];
+  const items = asArray(reply, command);
+  const out: StreamRead[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const pair = asArray(items[i], command);
+    const stream = pair.length > 0 ? asString(pair[0], command) : null;
+    const entries = pair.length > 1 ? streamEntries(pair[1], command) : [];
+    out.push(new StreamRead(stream === null ? "" : stream, entries));
   }
   return out;
 }

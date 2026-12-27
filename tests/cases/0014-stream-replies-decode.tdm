@@ -1,0 +1,122 @@
+// Stream commands write the frames Redis expects and decode the replies into
+// StreamEntry, StreamRead, PendingEntry and XPendingSummary.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+const ID = "1700000000000-0";
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "XADD events * kind click n 1", "XADD read " + cmd.join(" "));
+  peer.send("$15\r\n" + ID + "\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XLEN events", "XLEN read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XRANGE events - + COUNT 10", "XRANGE read " + cmd.join(" "));
+  peer.send("*1\r\n*2\r\n$15\r\n" + ID + "\r\n*4\r\n$4\r\nkind\r\n$5\r\nclick\r\n$1\r\nn\r\n$1\r\n1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XREVRANGE events + - COUNT 1", "XREVRANGE read " + cmd.join(" "));
+  peer.send("*1\r\n*2\r\n$15\r\n" + ID + "\r\n*2\r\n$4\r\nkind\r\n$5\r\nclick\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XREAD COUNT 5 STREAMS events 0", "XREAD read " + cmd.join(" "));
+  peer.send("*1\r\n*2\r\n$6\r\nevents\r\n*1\r\n*2\r\n$15\r\n" + ID + "\r\n*2\r\n$4\r\nkind\r\n$5\r\nclick\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XREAD BLOCK 100 STREAMS events $", "blocked XREAD read " + cmd.join(" "));
+  peer.send("*-1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XDEL events " + ID, "XDEL read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XTRIM events MAXLEN ~ 100", "XTRIM read " + cmd.join(" "));
+  peer.send(":0\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XGROUP CREATE events workers $ MKSTREAM", "XGROUP CREATE read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XREADGROUP GROUP workers ada COUNT 1 NOACK STREAMS events >", "XREADGROUP read " + cmd.join(" "));
+  peer.send("*1\r\n*2\r\n$6\r\nevents\r\n*1\r\n*2\r\n$15\r\n" + ID + "\r\n*2\r\n$4\r\nkind\r\n$5\r\nclick\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XACK events workers " + ID, "XACK read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XPENDING events workers", "XPENDING read " + cmd.join(" "));
+  peer.send("*4\r\n:1\r\n$15\r\n" + ID + "\r\n$15\r\n" + ID + "\r\n*1\r\n*2\r\n$3\r\nada\r\n$1\r\n1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XPENDING events workers - + 10", "XPENDING range read " + cmd.join(" "));
+  peer.send("*1\r\n*4\r\n$15\r\n" + ID + "\r\n$3\r\nada\r\n:42\r\n:1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XCLAIM events workers grace 0 " + ID, "XCLAIM read " + cmd.join(" "));
+  peer.send("*1\r\n*2\r\n$15\r\n" + ID + "\r\n*2\r\n$4\r\nkind\r\n$5\r\nclick\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XCLAIM events workers ada 0 " + ID + " JUSTID", "XCLAIM JUSTID read " + cmd.join(" "));
+  peer.send("*1\r\n$15\r\n" + ID + "\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XGROUP DELCONSUMER events workers ada", "XGROUP DELCONSUMER read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XGROUP DESTROY events workers", "XGROUP DESTROY read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+const id = await c.xadd("events", { kind: "click", n: "1" });
+assert(id === ID, "xadd answered " + String(id));
+assert(await c.xlen("events") === 1, "xlen was wrong");
+const range = await c.xrange("events", "-", "+", 10);
+assert(range.length === 1 && range[0].id === ID && range[0].fields.kind === "click" && range[0].fields.n === "1", "xrange decoded wrong");
+const rev = await c.xrevrange("events", "+", "-", 1);
+assert(rev.length === 1 && rev[0].id === ID, "xrevrange decoded wrong");
+const streams: any = {};
+streams["events"] = "0";
+const read = await c.xread(streams, { count: 5 });
+assert(read.length === 1 && read[0].stream === "events" && read[0].entries.length === 1 && read[0].entries[0].fields.kind === "click", "xread decoded wrong");
+const blocked: any = {};
+blocked["events"] = "$";
+const none = await c.xread(blocked, { block: 100 });
+assert(none.length === 0, "a blocked read answered " + none.length + " streams");
+assert(await c.xdel("events", ID) === 1, "xdel was wrong");
+assert(await c.xtrim("events", { maxlen: 100, approximate: true }) === 0, "xtrim was wrong");
+assert(await c.xgroupCreate("events", "workers", "$", true) === true, "xgroupCreate was wrong");
+const groupStreams: any = {};
+groupStreams["events"] = ">";
+const groupRead = await c.xreadgroup("workers", "ada", groupStreams, { count: 1, noack: true });
+assert(groupRead.length === 1 && groupRead[0].entries.length === 1 && groupRead[0].entries[0].id === ID, "xreadgroup decoded wrong");
+assert(await c.xack("events", "workers", ID) === 1, "xack was wrong");
+const pending = await c.xpending("events", "workers");
+assert(pending.count === 1 && pending.minId === ID && pending.maxId === ID, "xpending summary was wrong");
+assert(pending.consumers.length === 1 && pending.consumers[0].name === "ada" && pending.consumers[0].count === 1, "xpending consumers were wrong");
+const rows = await c.xpendingRange("events", "workers", "-", "+", 10);
+assert(rows.length === 1 && rows[0].id === ID && rows[0].consumer === "ada" && rows[0].idle === 42 && rows[0].deliveries === 1, "xpending range was wrong");
+const claimed = await c.xclaim("events", "workers", "grace", 0, [ID]);
+assert(claimed.length === 1 && claimed[0].id === ID && claimed[0].fields.kind === "click", "xclaim decoded wrong");
+const justIds = await c.xclaim("events", "workers", "ada", 0, [ID], { justid: true });
+assert(justIds.length === 1 && justIds[0] === ID, "xclaim justid decoded wrong");
+assert(await c.xgroupDelConsumer("events", "workers", "ada") === 1, "xgroupDelConsumer was wrong");
+assert(await c.xgroupDestroy("events", "workers") === true, "xgroupDestroy was wrong");
+c.close();
+srv.close();
+await serving;
+println("0014-stream-replies-decode ok");

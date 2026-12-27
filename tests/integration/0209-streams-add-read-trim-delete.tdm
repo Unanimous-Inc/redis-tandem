@@ -1,0 +1,70 @@
+// Streams against a real server: XADD with ids and trim options, XLEN,
+// XRANGE/XREVRANGE, XREAD, XDEL and XTRIM.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0209:");
+const s = p + "events";
+const c = await connect(redisUrl());
+await c.del(s);
+
+// Explicit id, then a server-assigned one.
+const id1 = await c.xadd(s, { kind: "click", n: "1" }, { id: "1-0" });
+assert(id1 === "1-0", "xadd with an explicit id answered " + String(id1));
+const id2 = await c.xadd(s, { kind: "view", n: "2" });
+assert(id2 !== null && id2.length > 0, "xadd did not answer an id");
+assert(await c.xlen(s) === 2, "xlen was wrong");
+
+const all = await c.xrange(s, "-", "+");
+assert(all.length === 2, "xrange answered " + all.length + " entries");
+assert(all[0].id === "1-0" && all[0].fields.kind === "click" && all[0].fields.n === "1", "the first entry was wrong");
+assert(all[1].id === id2 && all[1].fields.kind === "view", "the second entry was wrong");
+const one = await c.xrange(s, "-", "+", 1);
+assert(one.length === 1 && one[0].id === "1-0", "xrange with COUNT was wrong");
+const rev = await c.xrevrange(s, "+", "-", 1);
+assert(rev.length === 1 && rev[0].id === id2, "xrevrange was wrong");
+
+const streams: any = {};
+streams[s] = "0";
+const read = await c.xread(streams, { count: 10 });
+assert(read.length === 1 && read[0].stream === s && read[0].entries.length === 2, "xread was wrong");
+const after: any = {};
+after[s] = "1-0";
+const tail = await c.xread(after, { count: 10 });
+assert(tail.length === 1 && tail[0].entries.length === 1 && tail[0].entries[0].id === id2, "xread after an id was wrong");
+
+// A blocked read with nothing new answers empty after the block time.
+const none: any = {};
+none[s] = "$";
+const started = Date.now();
+const empty = await c.xread(none, { block: 200 });
+const took = Date.now() - started;
+assert(empty.length === 0, "a blocked read answered " + empty.length + " streams");
+assert(took >= 150, "the block returned after " + took + " ms");
+assert(took < 2000, "the block took " + took + " ms");
+
+// XDEL removes entries.
+assert(await c.xdel(s, "1-0") === 1, "xdel was wrong");
+assert(await c.xdel(s, id2) === 1, "xdel of the assigned id was wrong");
+assert(await c.xlen(s) === 0, "xlen after xdel was wrong");
+
+// MAXLEN on XADD trims as the entry is added. The stream is recreated so the
+// explicit ids start below the top id the earlier entries left behind.
+await c.del(s);
+await c.xadd(s, { kind: "a" }, { id: "10-0" });
+await c.xadd(s, { kind: "b" }, { id: "11-0" });
+await c.xadd(s, { kind: "c" }, { id: "12-0", maxlen: 2 });
+assert(await c.xlen(s) === 2, "xadd MAXLEN left " + String(await c.xlen(s)) + " entries");
+
+// XTRIM removes the rest.
+assert(await c.xtrim(s, { maxlen: 0 }) === 2, "xtrim was wrong");
+assert(await c.xlen(s) === 0, "xlen after xtrim was wrong");
+
+// NOMKSTREAM refuses to create a missing stream.
+const missing = await c.xadd(p + "missing", { a: "1" }, { nomkstream: true });
+assert(missing === null, "NOMKSTREAM answered " + String(missing));
+
+await c.del(s);
+c.close();
+println("0209-streams-add-read-trim-delete ok");
