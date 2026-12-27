@@ -1,2 +1,6 @@
 entry: src/main.tdm
 deps: []
+targets[1]:
+  - name: lib
+    kind: library
+    roots[1]: src
