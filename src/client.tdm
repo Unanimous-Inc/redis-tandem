@@ -596,13 +596,13 @@ export class Client {
   // subscription.
   async subscribe(channels: string[], handler: any = null): Subscription {
     const o: ConnectOptions = {};
-    o.host = this.options.host;
-    o.port = this.options.port;
-    o.username = this.options.username;
-    o.password = this.options.password;
-    o.db = this.options.db;
-    o.protocol = this.options.protocol;
-    o.timeout = this.options.timeout;
+    if (this.options.host !== undefined) o.host = this.options.host;
+    if (this.options.port !== undefined) o.port = this.options.port;
+    if (this.options.username !== undefined) o.username = this.options.username;
+    if (this.options.password !== undefined) o.password = this.options.password;
+    if (this.options.db !== undefined) o.db = this.options.db;
+    if (this.options.protocol !== undefined) o.protocol = this.options.protocol;
+    if (this.options.timeout !== undefined) o.timeout = this.options.timeout;
     const conn = await connectConnection(o);
     conn.timeout = 0;
     conn.capturePush = true;
