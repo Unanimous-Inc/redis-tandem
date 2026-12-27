@@ -1,0 +1,75 @@
+// An EXEC aborted by WATCH answers null, a refused WATCH raises the server's
+// error, and WATCH with no keys is refused before anything is sent.
+
+import { connect, RedisError, RedisReplyError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "WATCH a", "WATCH read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "MULTI", "MULTI read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SET a 1", "SET read " + cmd.join(" "));
+  peer.send("+QUEUED\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "EXEC", "EXEC read " + cmd.join(" "));
+  peer.send("*-1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "MULTI", "MULTI read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "WATCH a", "WATCH read " + cmd.join(" "));
+  peer.send("-ERR WATCH inside MULTI is not allowed\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "DISCARD", "DISCARD read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+
+// A watched transaction whose key changed is aborted: EXEC answers null.
+await c.watch("a");
+const tx = await c.multi();
+await tx.set("a", "1");
+const aborted = await tx.exec();
+assert(aborted === null, "an aborted EXEC answered " + String(aborted));
+
+// WATCH with no keys is refused before anything is sent.
+try {
+  await c.watch();
+  assert(false, "watch with no keys was sent");
+} catch (e) {
+  assert(e is RedisError, "the empty watch was not a RedisError: " + String(e));
+  assert(e is RedisError ? e.code === "ARGS" : false, "the empty watch code was " + (e is RedisError ? e.code : "?"));
+}
+
+// A server that refuses WATCH raises its error.
+const tx2 = await c.multi();
+try {
+  await c.watch("a");
+  assert(false, "WATCH inside MULTI was accepted");
+} catch (e) {
+  assert(e is RedisReplyError, "the refused WATCH was not a RedisReplyError: " + String(e));
+  assert(e is RedisReplyError ? e.code === "ERR" : false, "the refused WATCH code was " + (e is RedisReplyError ? e.code : "?"));
+}
+await tx2.discard();
+
+c.close();
+srv.close();
+await serving;
+println("0016-aborted-exec-answers-null ok");
