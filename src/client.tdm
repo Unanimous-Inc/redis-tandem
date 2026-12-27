@@ -11,7 +11,7 @@
 //     println(await c.get("greeting"));
 //     c.close();
 
-import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
+import { Connection, ConnectionStats, ConnectOptions, connect as connectConnection } from "./conn.tdm";
 import { Reply, NULL, PUSH } from "./resp.tdm";
 import { RedisError, RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
@@ -126,6 +126,11 @@ export class Client {
 
   isClosed(): boolean {
     return this.conn.isClosed();
+  }
+
+  // What this client's connection has done so far.
+  stats(): ConnectionStats {
+    return this.conn.stats;
   }
 
   // RESP3 pushes (pub/sub messages, invalidations) go to this handler instead
