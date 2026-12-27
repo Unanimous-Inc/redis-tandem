@@ -1,0 +1,21 @@
+// A key changed by the watching client itself also aborts EXEC.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0213:");
+const key = p + "counter";
+const c = await connect(redisUrl());
+await c.set(key, "1");
+
+await c.watch(key);
+await c.set(key, "2");
+const tx = await c.multi();
+await tx.set(key, "3");
+const aborted = await tx.exec();
+assert(aborted === null, "EXEC was not aborted: " + String(aborted));
+assert(await c.get(key) === "2", "the aborted transaction overwrote the change");
+
+await c.del(key);
+c.close();
+println("0213-watch-aborts-when-the-same-client-changes ok");
