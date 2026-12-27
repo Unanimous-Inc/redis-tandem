@@ -290,8 +290,8 @@ REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
 The sentinel case also needs a sentinel at `REDIS_SENTINEL_PORT` (default
-`26379`) monitoring `mymaster`; CI starts one with `redis-sentinel` before the
-integration cases. CI runs the unit cases, compiles the examples, runs the
+`26379`) monitoring `mymaster`; CI starts one with `redis-server --sentinel`
+before the integration cases. CI runs the unit cases, compiles the examples, runs the
 integration cases and every example against a `redis:8-alpine` service, and
 runs a short benchmark comparison.
 
