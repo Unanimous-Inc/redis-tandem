@@ -50,7 +50,7 @@ const tx = await c.multi();
 await tx.set("account", "10");
 await tx.incr("account");
 const results = await tx.exec();
-println(results[0], results[1]);
+if (results !== null) println(results[0], results[1]);
 
 // pub/sub on its own connection
 const sub = await c.subscribe(["news"], (channel: string, message: string): void => {

@@ -109,7 +109,7 @@ hundred.
 const tx = await c.multi();
 await tx.set("account", "10");
 await tx.incr("account");
-const results = await tx.exec();        // ["OK", 11]
+const results = await tx.exec();        // ["OK", 11], or null when a watched key changed
 ```
 
 A command Redis refuses while the transaction runs comes back as a

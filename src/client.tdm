@@ -1172,10 +1172,11 @@ export class Transaction {
 
   // EXEC: one answer per queued command, in order. A command Redis refused at
   // run time is a RedisReplyError at its own position; the commands that
-  // succeeded stay applied.
-  async exec(): any[] {
+  // succeeded stay applied. When a key WATCH marked changed before EXEC, the
+  // transaction is aborted and the answer is null.
+  async exec(): any[] | null {
     const r = await this.conn.call(["EXEC"]);
-    if (r.kind === "null") return [];
+    if (r.kind === NULL) return null;
     const items = asArray(r, "EXEC");
     const out: any[] = [];
     for (let i = 0; i < items.length; i++) {

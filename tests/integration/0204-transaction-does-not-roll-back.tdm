@@ -14,7 +14,9 @@ const tx = await c.multi();
 await tx.set(p + "a", "1");
 await tx.incr(p + "text");
 await tx.set(p + "b", "2");
-const results = await tx.exec();
+const raw = await tx.exec();
+assert(raw !== null, "EXEC was aborted");
+const results = raw ?? [];
 
 assert(results.length === 3, "EXEC answered " + results.length + " entries");
 assert(results[0] === "OK", "the first command was " + String(results[0]));
