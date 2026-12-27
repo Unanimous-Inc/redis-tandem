@@ -3,10 +3,10 @@
 //
 //   tandem run bench/compare.tdm -- redis://127.0.0.1:6379 10000 16
 
-import { connect } from "../src/main.tdm";
+import { connect, asString } from "../src/main.tdm";
 import { parseUrl } from "../src/url.tdm";
 import { runAll } from "./workloads.tdm";
-import { BenchmarkRow, formatRate, padRight, parseBenchmarkCsv, ratio, rpsFor } from "./stats.tdm";
+import { BenchmarkRow, formatRate, infoField, padRight, parseBenchmarkCsv, ratio, rpsFor } from "./stats.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
@@ -15,6 +15,8 @@ const key = "tandem:bench:" + String(os.pid) + ":key";
 const u = parseUrl(url);
 
 const c = await connect(url);
+const info = asString(await c.call(["INFO", "server"]), "INFO");
+const serverVersion = info === null ? "" : infoField(info, "redis_version");
 const results = await runAll(c, key, requests, pipeline);
 await c.del(key);
 c.close();
@@ -31,6 +33,7 @@ try {
   println("install redis-tools (redis-benchmark) to compare");
 }
 
+println("server redis " + (serverVersion === "" ? "unknown" : serverVersion));
 println(padRight("workload", 22) + " | " + padRight("tandem ops/s", 14) + " | " + padRight("redis-benchmark ops/s", 22) + " | ratio");
 for (let i = 0; i < results.length; i++) {
   const r = results[i];
