@@ -115,17 +115,39 @@ jobs:
           printf 'port 26379\nsentinel monitor mymaster 127.0.0.1 6379 1\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\n' > /tmp/sentinel.conf
           redis-server /tmp/sentinel.conf --sentinel --daemonize yes
           sleep 1
+      - name: Start a cluster
+        run: |
+          set -euo pipefail
+          ver=$(redis-server --version | sed -n 's/.*v=\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+          major=${ver% *}
+          minor=${ver#* }
+          bus=""
+          if [ "$major" -gt 8 ] || { [ "$major" -eq 8 ] && [ "$minor" -ge 2 ]; }; then
+            bus="--cluster-bus-port-protected-mode no"
+          fi
+          for p in 7000 7001 7002; do
+            redis-server --port "$p" --cluster-enabled yes --cluster-config-file "/tmp/nodes-$p.conf" --cluster-node-timeout 5000 $bus --appendonly no --save "" --dir /tmp --daemonize yes
+          done
+          sleep 2
+          redis-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 --cluster-replicas 0 --cluster-yes
+          for i in $(seq 1 30); do
+            if redis-cli -p 7000 cluster info | grep -q 'cluster_state:ok'; then break; fi
+            sleep 1
+          done
+          redis-cli -p 7000 cluster info | grep 'cluster_state:ok'
       - name: Integration cases
         env:
           TANDEM: /home/runner/tandem/bin/tandem
           REDIS_HOST: 127.0.0.1
           REDIS_PORT: "6379"
           REDIS_SENTINEL_PORT: "26379"
+          REDIS_CLUSTER_PORT: "7000"
         run: ./tests/run.sh integration
       - name: Examples against a server
         env:
           TANDEM: /home/runner/tandem/bin/tandem
           REDIS_SENTINEL_PORT: "26379"
+          REDIS_CLUSTER_PORT: "7000"
         run: |
           set -euo pipefail
           for f in examples/*.tdm; do

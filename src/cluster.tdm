@@ -1,0 +1,349 @@
+// Cluster: route commands to the node that owns a key's slot, follow MOVED
+// and ASK redirects, and keep the slot map fresh from CLUSTER SLOTS.
+//
+//     const c = await connectCluster(["redis://127.0.0.1:7000"]);
+//     await c.cmd("SET", "foo", "1");
+//     println(await c.cmd("GET", "foo"));
+//     await c.clientFor("user:1").hset("user:1", "name", "Ada");
+//     c.close();
+//
+// A cluster has 16384 slots, and a key belongs to the slot its CRC16 checksum
+// picks. The client asks a seed for `CLUSTER SLOTS`, remembers which node owns
+// each slot, and sends each command to that node. A `-MOVED` reply moves the
+// slot to the node it names and the command is retried there; a `-ASK` reply
+// sends `ASKING` and the command to the named node without changing the map.
+
+import { Client, connect } from "./client.tdm";
+import { RedisError, RedisReplyError } from "./errors.tdm";
+import { asArray, asNumber, asString } from "./reply.tdm";
+import { Reply } from "./resp.tdm";
+import { parseUrl } from "./url.tdm";
+import { utf8Decode, utf8Encode } from "./values.tdm";
+
+const SLOTS: number = 16384;
+const MAX_REDIRECTS: number = 8;
+
+// CRC16-CCITT (XMODEM), the checksum Redis Cluster uses for key slots.
+export fn crc16(bytes: number[]): number {
+  let crc = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = crc ^ (bytes[i] << 8);
+    for (let b = 0; b < 8; b++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff;
+      } else {
+        crc = (crc << 1) & 0xffff;
+      }
+    }
+  }
+  return crc & 0xffff;
+}
+
+// The part of a key that is hashed: `{user1000}.following` hashes `user1000`,
+// so keys that share a hash tag land in the same slot. An empty or unclosed
+// tag hashes the whole key.
+export fn hashTag(key: string): string {
+  const open = key.indexOf("{");
+  if (open < 0) return key;
+  const close = key.indexOf("}", open + 1);
+  if (close < 0 || close === open + 1) return key;
+  return key.slice(open + 1, close);
+}
+
+// The slot a key belongs to, 0 to 16383.
+export fn keySlot(key: string): number {
+  return crc16(utf8Encode(hashTag(key))) % SLOTS;
+}
+
+// The key a command routes by: the first key argument. EVAL and EVALSHA carry
+// their keys after the script and the key count; a command with no key goes to
+// the node that owns slot 0.
+fn routingKey(args: any[]): string | null {
+  if (args.length < 2) return null;
+  const verb = String(args[0]).toUpperCase();
+  let index = 1;
+  if (verb === "EVAL" || verb === "EVALSHA" || verb === "EVAL_RO" || verb === "EVALSHA_RO") {
+    index = 3;
+  } else if (verb === "PING" || verb === "INFO" || verb === "CLUSTER" || verb === "CONFIG" || verb === "CLIENT" || verb === "DBSIZE" || verb === "FLUSHALL" || verb === "FLUSHDB" || verb === "TIME" || verb === "ROLE" || verb === "COMMAND" || verb === "SCRIPT" || verb === "SLOWLOG" || verb === "MEMORY" || verb === "LATENCY" || verb === "ACL" || verb === "WAIT" || verb === "SCAN" || verb === "KEYS" || verb === "RANDOMKEY" || verb === "PUBLISH" || verb === "SUBSCRIBE" || verb === "UNSUBSCRIBE" || verb === "PSUBSCRIBE" || verb === "PUNSUBSCRIBE") {
+    return null;
+  }
+  if (args.length <= index) return null;
+  const k = args[index];
+  if (Array.isArray(k)) return utf8Decode(k);
+  return String(k);
+}
+
+// Where a MOVED or ASK reply says to go: `MOVED 12182 127.0.0.1:7002`.
+class Redirect {
+  slot: number = 0;
+  host: string = "";
+  port: number = 0;
+}
+
+fn parseRedirect(raw: string): Redirect | null {
+  const parts = raw.split(" ");
+  if (parts.length < 3) return null;
+  const slot = Number(parts[1]);
+  if (slot !== slot || slot < 0 || slot >= SLOTS) return null;
+  const addr = parts[2];
+  let host = "";
+  let portText = "";
+  if (addr.startsWith("[")) {
+    const close = addr.indexOf("]");
+    if (close < 0) return null;
+    host = addr.slice(1, close);
+    if (addr.slice(close + 1, close + 2) === ":") portText = addr.slice(close + 2);
+  } else {
+    const colon = addr.lastIndexOf(":");
+    if (colon < 0) return null;
+    host = addr.slice(0, colon);
+    portText = addr.slice(colon + 1);
+  }
+  const port = Number(portText);
+  if (port !== port || port <= 0) return null;
+  const r = new Redirect();
+  r.slot = slot;
+  r.host = host;
+  r.port = port;
+  return r;
+}
+
+// One node of the cluster: where it is.
+export class ClusterNode {
+  host: string = "";
+  port: number = 0;
+
+  constructor(host: string = "", port: number = 0) {
+    this.host = host;
+    this.port = port;
+  }
+}
+
+// A client for a Redis Cluster: the slot map, one connection per node, and
+// the routing that sends each command to the node that owns its key.
+export class ClusterClient {
+  seeds: string[] = [];
+  timeout: number = 5000;
+  nodes: ClusterNode[] = [];
+  owners: number[] = [];
+  clients: any = {};
+  closed: boolean = false;
+
+  constructor(seeds: string[], timeout: number) {
+    this.seeds = seeds;
+    this.timeout = timeout;
+    for (let i = 0; i < SLOTS; i++) this.owners.push(-1);
+  }
+
+  // The slot a key belongs to.
+  slotOf(key: string): number {
+    return keySlot(key);
+  }
+
+  // The node that owns a slot, or null before the slot map is known.
+  nodeForSlot(slot: number): ClusterNode | null {
+    if (slot < 0 || slot >= SLOTS) return null;
+    const i = this.owners[slot];
+    if (i < 0 || i >= this.nodes.length) return null;
+    return this.nodes[i];
+  }
+
+  // The client for one address, connected on first use and reused after that.
+  async clientAt(host: string, port: number): Client {
+    const key = host + ":" + String(port);
+    const existing: any = this.clients[key];
+    if (existing !== undefined && existing !== null) {
+      const c: Client = existing;
+      if (!c.isClosed()) return c;
+    }
+    const h = host.indexOf(":") >= 0 ? "[" + host + "]" : host;
+    const c = await connect("redis://" + h + ":" + String(port), this.timeout);
+    this.clients[key] = c;
+    return c;
+  }
+
+  // The client for the node that owns a key's slot, for the full Client
+  // surface on that node.
+  async clientFor(key: string): Client {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
+    const slot = keySlot(key);
+    let node: ClusterNode | null = this.nodeForSlot(slot);
+    if (node === null) {
+      await this.refresh();
+      node = this.nodeForSlot(slot);
+    }
+    if (node === null) {
+      throw new RedisError("no cluster node owns slot " + String(slot), "CLUSTER", "CLUSTER", false);
+    }
+    return await this.clientAt(node.host, node.port);
+  }
+
+  // Route one command to the node that owns its key's slot, following MOVED
+  // and ASK redirects. A MOVED reply moves the slot to the node it names; an
+  // ASK reply sends ASKING and the command to the named node without changing
+  // the map.
+  async call(args: any[]): Reply {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
+    const key = routingKey(args);
+    let slot = key === null ? 0 : keySlot(key);
+    let target: ClusterNode | null = null;
+    let asking = false;
+    let redirects = 0;
+    while (true) {
+      let node: ClusterNode | null = target;
+      if (node === null) node = this.nodeForSlot(slot);
+      if (node === null) {
+        await this.refresh();
+        node = this.nodeForSlot(slot);
+      }
+      if (node === null) {
+        throw new RedisError("no cluster node owns slot " + String(slot), "CLUSTER", "CLUSTER", false);
+      }
+      const c = await this.clientAt(node.host, node.port);
+      let retry = false;
+      try {
+        if (asking) await c.call(["ASKING"]);
+        return await c.call(args);
+      } catch (e) {
+        if (e is RedisReplyError) {
+          if (e.code === "MOVED" || e.code === "ASK") {
+            const redirect = parseRedirect(e.raw);
+            if (redirect !== null) {
+              redirects++;
+              if (redirects <= MAX_REDIRECTS) {
+                slot = redirect.slot;
+                if (e.code === "MOVED") {
+                  this.setOwner(redirect.slot, redirect.host, redirect.port);
+                  target = null;
+                  asking = false;
+                } else {
+                  target = new ClusterNode(redirect.host, redirect.port);
+                  asking = true;
+                }
+                retry = true;
+              }
+            }
+          }
+        }
+        if (!retry) throw e;
+      }
+    }
+    throw new RedisError("unreachable", "CLUSTER", "CLUSTER", false);
+  }
+
+  // The same call, written the way it reads in the Redis docs.
+  async cmd(...args: any[]): Reply {
+    return await this.call(args);
+  }
+
+  // Ask a node for the slot map again and rebuild it. Known nodes are asked
+  // first, then the seeds.
+  async refresh(): void {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
+    const targets: ClusterNode[] = [];
+    for (let i = 0; i < this.nodes.length; i++) targets.push(this.nodes[i]);
+    for (let i = 0; i < this.seeds.length; i++) {
+      const u = parseUrl(this.seeds[i]);
+      targets.push(new ClusterNode(u.host, u.port));
+    }
+    for (let i = 0; i < targets.length; i++) {
+      try {
+        const c = await this.clientAt(targets[i].host, targets[i].port);
+        const r = await c.call(["CLUSTER", "SLOTS"]);
+        this.applySlots(r, targets[i].host);
+        return;
+      } catch (e) {
+        // A node that is down or refuses is skipped; the next one may answer.
+      }
+    }
+    throw new RedisError("no cluster node answered CLUSTER SLOTS", "CLUSTER", "CLUSTER", false);
+  }
+
+  // Point one slot at the node a MOVED redirect named.
+  private setOwner(slot: number, host: string, port: number): void {
+    if (slot < 0 || slot >= SLOTS) return;
+    let index = -1;
+    for (let n = 0; n < this.nodes.length; n++) {
+      if (this.nodes[n].host === host && this.nodes[n].port === port) {
+        index = n;
+        break;
+      }
+    }
+    if (index < 0) {
+      this.nodes.push(new ClusterNode(host, port));
+      index = this.nodes.length - 1;
+    }
+    this.owners[slot] = index;
+  }
+
+  // Parse CLUSTER SLOTS into the slot map. A node that announces an empty host
+  // is the node that answered, so the answering host is used.
+  private applySlots(reply: Reply, fallbackHost: string): void {
+    const entries = asArray(reply, "CLUSTER");
+    const nodes: ClusterNode[] = [];
+    const owners: number[] = [];
+    for (let i = 0; i < SLOTS; i++) owners.push(-1);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = asArray(entries[i], "CLUSTER");
+      if (entry.length < 3) continue;
+      const startRaw = asNumber(entry[0], "CLUSTER");
+      const endRaw = asNumber(entry[1], "CLUSTER");
+      const master = asArray(entry[2], "CLUSTER");
+      if (startRaw === null || endRaw === null || master.length < 2) continue;
+      const start: number = startRaw;
+      const end: number = endRaw;
+      const hostRaw = asString(master[0], "CLUSTER");
+      const portRaw = asNumber(master[1], "CLUSTER");
+      if (portRaw === null) continue;
+      const port: number = portRaw;
+      const host = hostRaw === null || hostRaw === "" ? fallbackHost : hostRaw;
+      let index = -1;
+      for (let n = 0; n < nodes.length; n++) {
+        if (nodes[n].host === host && nodes[n].port === port) {
+          index = n;
+          break;
+        }
+      }
+      if (index < 0) {
+        nodes.push(new ClusterNode(host, port));
+        index = nodes.length - 1;
+      }
+      const lo = start < 0 ? 0 : start;
+      const hi = end >= SLOTS ? SLOTS - 1 : end;
+      for (let s = lo; s <= hi; s++) owners[s] = index;
+    }
+    if (nodes.length === 0) {
+      throw new RedisError("CLUSTER SLOTS named no nodes", "CLUSTER", "CLUSTER", false);
+    }
+    this.nodes = nodes;
+    this.owners = owners;
+  }
+
+  close(): void {
+    this.closed = true;
+    const keys = Object.keys(this.clients);
+    for (let i = 0; i < keys.length; i++) {
+      const c: Client = this.clients[keys[i]];
+      c.close();
+    }
+    this.clients = {};
+  }
+}
+
+// The door: one or more seed URLs in, a client for the cluster out.
+//
+//     const c = await connectCluster(["redis://127.0.0.1:7000"]);
+export async fn connectCluster(seeds: string[], timeout: number = 5000): ClusterClient {
+  if (seeds.length === 0) {
+    throw new RedisError("connectCluster needs at least one seed", "ARGS", "CLUSTER", false);
+  }
+  const c = new ClusterClient(seeds, timeout);
+  await c.refresh();
+  return c;
+}

@@ -1,0 +1,47 @@
+// An ASK reply sends ASKING and the command to the named node without moving
+// the slot: the next command for the slot goes back to the owner.
+
+import { connectCluster, asString } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const a = new FakeServer();
+const b = new FakeServer();
+const aPort = String(a.port);
+const bPort = String(b.port);
+
+const serving = (async (): void => {
+  const ac = await a.accept();
+  let cmd = ac.command();
+  assert(cmd.join(" ") === "CLUSTER SLOTS", "the seed read " + cmd.join(" "));
+  ac.send("*1\r\n*3\r\n:0\r\n:16383\r\n*3\r\n$9\r\n127.0.0.1\r\n:" + aPort + "\r\n$40\r\n0000000000000000000000000000000000000001\r\n");
+
+  // foo is slot 12182: A says it is migrating, ask B.
+  cmd = ac.command();
+  assert(cmd.join(" ") === "GET foo", "A read " + cmd.join(" "));
+  ac.send("-ASK 12182 127.0.0.1:" + bPort + "\r\n");
+
+  // B wants ASKING before the command.
+  const bc = await b.accept();
+  cmd = bc.command();
+  assert(cmd.join(" ") === "ASKING", "B read " + cmd.join(" "));
+  bc.send("+OK\r\n");
+  cmd = bc.command();
+  assert(cmd.join(" ") === "GET foo", "B read " + cmd.join(" "));
+  bc.send("$3\r\nbar\r\n");
+
+  // The slot did not move: the next GET goes to A again.
+  cmd = ac.command();
+  assert(cmd.join(" ") === "GET foo", "A read " + cmd.join(" "));
+  ac.send("$3\r\nbar\r\n");
+})();
+
+const c = await connectCluster(["redis://127.0.0.1:" + String(a.port)]);
+assert(asString(await c.cmd("GET", "foo"), "GET") === "bar", "the ASK redirect did not answer bar");
+const owner = c.nodeForSlot(12182);
+assert(owner !== null && owner.port === a.port, "the ASK redirect moved the slot");
+assert(asString(await c.cmd("GET", "foo"), "GET") === "bar", "the GET after the ASK was wrong");
+c.close();
+a.close();
+b.close();
+await serving;
+println("0028-cluster-follows-ask ok");

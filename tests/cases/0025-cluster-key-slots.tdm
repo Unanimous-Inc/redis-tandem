@@ -1,0 +1,23 @@
+// Key slots match the server: CRC16-CCITT over the key (or its hash tag)
+// modulo 16384.
+
+import { crc16, hashTag, keySlot } from "../../src/main.tdm";
+import { utf8Encode } from "../../src/values.tdm";
+
+assert(crc16(utf8Encode("123456789")) === 12739, "crc16(123456789) was " + String(crc16(utf8Encode("123456789"))));
+assert(keySlot("foo") === 12182, "slot(foo) was " + String(keySlot("foo")));
+assert(keySlot("bar") === 5061, "slot(bar) was " + String(keySlot("bar")));
+assert(keySlot("baz") === 4813, "slot(baz) was " + String(keySlot("baz")));
+assert(keySlot("123456789") === 12739, "slot(123456789) was " + String(keySlot("123456789")));
+assert(keySlot("") === 0, "slot(empty) was " + String(keySlot("")));
+assert(keySlot("héllo") === 11061, "slot(héllo) was " + String(keySlot("héllo")));
+assert(keySlot("{}") === 15257, "slot({}) was " + String(keySlot("{}")));
+
+// A hash tag hashes only what is inside the first pair of braces.
+assert(hashTag("{user1000}.following") === "user1000", "the tag was " + hashTag("{user1000}.following"));
+assert(keySlot("{user1000}.following") === 3443, "the tagged slot was " + String(keySlot("{user1000}.following")));
+assert(keySlot("{user1000}.followers") === 3443, "the tagged slot was " + String(keySlot("{user1000}.followers")));
+assert(keySlot("foo{bar}{zap}") === keySlot("bar"), "the first tag did not win");
+assert(hashTag("plain") === "plain", "a key without a tag was " + hashTag("plain"));
+assert(hashTag("open{tag") === "open{tag", "an unclosed tag was " + hashTag("open{tag"));
+println("0025-cluster-key-slots ok");

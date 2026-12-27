@@ -11,10 +11,10 @@ import { connect } from "redis";
 const c = await connect("redis://127.0.0.1:6379");
 ```
 
-Two entry points: `connect(url)` answers a client, and
+Three entry points: `connect(url)` answers a client,
 `connectSentinel(sentinels, masterName)` discovers the primary from a sentinel
-set and answers a client for it. Every command is a method that answers a
-value. The URL takes credentials, a port and a database the way Redis URLs do
+set and answers a client for it, and `connectCluster(seeds)` routes commands
+across a Redis Cluster. Every command is a method that answers a value. The URL takes credentials, a port and a database the way Redis URLs do
 (`redis://user:secret@host:6380/2`), and `rediss://` is refused rather than
 quietly downgraded because tandem's `net` has no TLS socket.
 
@@ -198,6 +198,32 @@ when a failover is announced, connects to the new primary, swaps `s.client` and
 `s.close()` closes the client and the subscription; a closed sentinel client
 raises `RedisError` code `CLOSED` from `refresh` and `follow`.
 
+### cluster: routing by slot
+
+```tandem
+const cc = await connectCluster(["redis://127.0.0.1:7000"]);
+println(cc.nodes.length, "nodes");
+await cc.cmd("SET", "cluster:greeting", "hello");
+println(asString(await cc.cmd("GET", "cluster:greeting"), "GET"));
+await cc.cmd("DEL", "cluster:greeting");
+cc.close();
+```
+
+`connectCluster(seeds, timeout?)` asks a seed for `CLUSTER SLOTS`, builds the
+16384-slot map and keeps one connection per node. `cc.cmd(...args)` and
+`cc.call(args)` route a command to the node that owns its key's slot (the first
+key argument; `EVAL`/`EVALSHA` use the key after the script and key count; a
+command with no key goes to the node that owns slot 0). A `-MOVED` reply moves
+the slot to the node it names and the command is retried there; a `-ASK` reply
+sends `ASKING` and the command to the named node without changing the map.
+`cc.clientFor(key)` answers the `Client` for the node that owns the key's slot,
+so the full command surface is available on the right node; `cc.slotOf(key)`
+answers the slot, `cc.nodes` the known nodes, `cc.refresh()` re-reads
+`CLUSTER SLOTS`, and `cc.close()` closes every node connection (a closed
+cluster client raises `RedisError` code `CLOSED`). `keySlot(key)`, `hashTag(key)`
+and `crc16(bytes)` are exported too: keys that share a hash tag
+(`{user1000}.following`) hash the tag, so they land in the same slot.
+
 ### eval
 
 ```tandem
@@ -241,6 +267,7 @@ survived it.
 | pub/sub | `publish`, `subscribe`, `sub.unsubscribe`, `sub.close` |
 | client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
 | sentinel | `connectSentinel(sentinels, masterName, timeout?)`, `s.client`, `s.master`, `s.refresh()`, `s.follow(handler?)`, `s.close()` |
+| cluster | `connectCluster(seeds, timeout?)`, `cc.cmd(...args)`, `cc.call(args)`, `cc.clientFor(key)`, `cc.slotOf(key)`, `cc.nodes`, `cc.refresh()`, `cc.close()`, `keySlot`, `hashTag`, `crc16` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
@@ -262,7 +289,8 @@ retried behind its back.
 
 The client is in the tree: the RESP codec, the connection, the pool, the
 command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
-discovery and failover, scripting, the examples and the integration cases.
+discovery and failover, cluster routing and redirects, scripting, the examples
+and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
@@ -290,10 +318,12 @@ REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
 The sentinel case also needs a sentinel at `REDIS_SENTINEL_PORT` (default
-`26379`) monitoring `mymaster`; CI starts one with `redis-server --sentinel`
-before the integration cases. CI runs the unit cases, compiles the examples, runs the
-integration cases and every example against a `redis:8-alpine` service, and
-runs a short benchmark comparison.
+`26379`) monitoring `mymaster`, and the cluster case needs a cluster node at
+`REDIS_CLUSTER_PORT` (default `7000`); CI starts a sentinel with
+`redis-server --sentinel` and a three-node cluster with `redis-server
+--cluster-enabled yes` before the integration cases. CI runs the unit cases,
+compiles the examples, runs the integration cases and every example against a
+`redis:8-alpine` service, and runs a short benchmark comparison.
 
 ## Benchmark it
 

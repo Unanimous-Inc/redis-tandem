@@ -1,0 +1,55 @@
+// A cluster client reads CLUSTER SLOTS from a seed and sends each command to
+// the node that owns its key's slot.
+
+import { connectCluster, asString } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const a = new FakeServer();
+const b = new FakeServer();
+const aPort = String(a.port);
+const bPort = String(b.port);
+
+const serving = (async (): void => {
+  // The seed answers CLUSTER SLOTS: 0-8191 on A (itself), 8192-16383 on B.
+  const ac = await a.accept();
+  let cmd = ac.command();
+  assert(cmd.join(" ") === "CLUSTER SLOTS", "the seed read " + cmd.join(" "));
+  ac.send("*2\r\n" +
+    "*3\r\n:0\r\n:8191\r\n*3\r\n$9\r\n127.0.0.1\r\n:" + aPort + "\r\n$40\r\n0000000000000000000000000000000000000001\r\n" +
+    "*3\r\n:8192\r\n:16383\r\n*3\r\n$9\r\n127.0.0.1\r\n:" + bPort + "\r\n$40\r\n0000000000000000000000000000000000000002\r\n");
+
+  // foo is slot 12182, on B.
+  const bc = await b.accept();
+  cmd = bc.command();
+  assert(cmd.join(" ") === "SET foo 1", "B read " + cmd.join(" "));
+  bc.send("+OK\r\n");
+
+  // bar is slot 5061, on A.
+  cmd = ac.command();
+  assert(cmd.join(" ") === "GET bar", "A read " + cmd.join(" "));
+  ac.send("$1\r\nx\r\n");
+
+  // baz is slot 4813, on A, through the client for its slot.
+  cmd = ac.command();
+  assert(cmd.join(" ") === "PING", "A read " + cmd.join(" "));
+  ac.send("+PONG\r\n");
+})();
+
+const c = await connectCluster(["redis://127.0.0.1:" + String(a.port)]);
+assert(c.nodes.length === 2, "the cluster had " + String(c.nodes.length) + " nodes");
+const onB = c.nodeForSlot(12182);
+assert(onB !== null && onB.port === b.port, "slot 12182 was not on B");
+const onA = c.nodeForSlot(5061);
+assert(onA !== null && onA.port === a.port, "slot 5061 was not on A");
+assert(c.slotOf("foo") === 12182, "slotOf(foo) was " + String(c.slotOf("foo")));
+
+assert(asString(await c.cmd("SET", "foo", "1"), "SET") === "OK", "SET did not answer OK");
+assert(asString(await c.cmd("GET", "bar"), "GET") === "x", "GET did not answer x");
+const bazClient = await c.clientFor("baz");
+assert(await bazClient.ping() === "PONG", "clientFor(baz) did not reach A");
+c.close();
+assert(c.closed === true, "the cluster client was not closed");
+a.close();
+b.close();
+await serving;
+println("0026-cluster-routes-by-slot ok");
