@@ -875,6 +875,9 @@ export class Client {
   // aborted and exec() answers null. The marks last until EXEC, DISCARD or
   // UNWATCH, whichever comes first.
   async watch(...keys: string[]): void {
+    if (keys.length === 0) {
+      throw new RedisError("watch needs at least one key", "ARGS", "WATCH", true);
+    }
     const args: any[] = ["WATCH"];
     for (let i = 0; i < keys.length; i++) args.push(keys[i]);
     const r = await this.call(args);
