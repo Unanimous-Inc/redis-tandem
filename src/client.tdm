@@ -606,7 +606,12 @@ export class Client {
     const conn = await connectConnection(o);
     conn.capturePush = true;
     const sub = new Subscription(conn, handler);
-    await sub.start(channels);
+    try {
+      await sub.start(channels);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
     return sub;
   }
 
