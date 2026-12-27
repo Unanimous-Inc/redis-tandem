@@ -105,3 +105,11 @@ jobs:
           REDIS_HOST: 127.0.0.1
           REDIS_PORT: "6379"
         run: ./tests/run.sh integration
+      - name: Examples against a server
+        env:
+          TANDEM: /home/runner/tandem/bin/tandem
+        run: |
+          set -euo pipefail
+          for f in examples/*.tdm; do
+            "$TANDEM" run "$f" -- redis://127.0.0.1:6379
+          done
