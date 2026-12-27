@@ -315,7 +315,8 @@ retried behind its back.
 The client is in the tree: the RESP codec, the connection, the pool, the
 command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
 discovery and failover, cluster routing and redirects, connection and pool
-stats, scripting, the examples and the integration cases.
+stats, scripting, the package manifest (`package.tdm` and `loki.toon`), the
+examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
