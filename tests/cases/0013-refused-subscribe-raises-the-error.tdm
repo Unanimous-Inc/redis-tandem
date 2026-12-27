@@ -1,0 +1,41 @@
+// A server that refuses SUBSCRIBE raises the refusal and closes the
+// subscription's connection.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+let closed = false;
+
+const serving = (async (): void => {
+  // The client's own connection is accepted first; the subscription opens a
+  // second one of its own.
+  const main = await srv.accept();
+  const peer = await srv.accept();
+  const cmd = peer.command();
+  assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
+  peer.send("-ERR wrong number of arguments for 'subscribe' command\r\n");
+  try {
+    peer.command();
+  } catch (e) {
+    closed = true;
+  }
+  main.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+const started = Date.now();
+try {
+  await c.subscribe(["news"]);
+  assert(false, "a refused subscription was accepted");
+} catch (e) {
+  const took = Date.now() - started;
+  assert(e is RedisReplyError, "the refusal was not a RedisReplyError: " + String(e));
+  assert(e is RedisReplyError ? e.code === "ERR" : false, "the refusal code was " + (e is RedisReplyError ? e.code : "?"));
+  assert(took < 1000, "the refusal took " + took + " ms");
+}
+c.close();
+srv.close();
+await serving;
+assert(closed, "the refused subscription left its connection open");
+println("0013-refused-subscribe-raises-the-error ok");

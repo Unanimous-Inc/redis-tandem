@@ -106,7 +106,11 @@ sub.close();
 ```
 
 A subscription is its own connection, so commands on `c` keep running while
-messages arrive. `subscribe` returns once every channel is confirmed.
+messages arrive. `subscribe` returns once every channel is confirmed; the
+confirmation is bounded by the client's timeout (`connect(url, timeout)`), and
+once every channel is confirmed the subscription waits for messages with no
+deadline. A server that refuses the SUBSCRIBE raises `RedisReplyError` and the
+subscription's connection is closed.
 
 ### eval
 
@@ -194,3 +198,5 @@ REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
+CI runs the unit cases, compiles the examples, and runs the integration cases
+and every example against a `redis:8-alpine` service.

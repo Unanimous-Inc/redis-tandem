@@ -1,0 +1,36 @@
+// A subscription whose channel is never confirmed times out instead of
+// waiting forever.
+
+import { connect, RedisTimeoutError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  // The client's own connection is accepted first; the subscription opens a
+  // second one of its own.
+  const main = await srv.accept();
+  const peer = await srv.accept();
+  const cmd = peer.command();
+  assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
+  // Never confirm: the client must give up on its own timeout.
+  await delay(1000);
+  peer.close();
+  main.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 300);
+const started = Date.now();
+try {
+  await c.subscribe(["news"]);
+  assert(false, "a subscription was confirmed by a silent server");
+} catch (e) {
+  const took = Date.now() - started;
+  assert(e is RedisTimeoutError, "the failure was not a RedisTimeoutError: " + String(e));
+  assert(e is RedisTimeoutError ? e.ms === 300 : false, "the timeout was " + (e is RedisTimeoutError ? String(e.ms) : "?"));
+  assert(took < 1000, "the timeout took " + took + " ms for a 300 ms timeout");
+}
+c.close();
+srv.close();
+await serving;
+println("0011-subscription-confirmation-times-out ok");

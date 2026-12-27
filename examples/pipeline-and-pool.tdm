@@ -10,7 +10,6 @@ const batch: any[][] = [];
 for (let i = 0; i < 1000; i++) batch.push(["SET", "counter:" + String(i), String(i)]);
 const replies = await c.pipeline(batch);
 println("wrote", replies.length, "keys");
-c.close();
 
 const pool = new Pool(url, 4);
 const value = await pool.withClient(async (conn): string => {
@@ -18,4 +17,10 @@ const value = await pool.withClient(async (conn): string => {
   return r.kind === "bulk" ? "read" : "";
 });
 println("pool:", value);
+
+// Leave the server as it was found: remove the keys the pipeline wrote.
+const cleanup: any[][] = [];
+for (let i = 0; i < 1000; i++) cleanup.push(["DEL", "counter:" + String(i)]);
+await c.pipeline(cleanup);
+c.close();
 pool.close();

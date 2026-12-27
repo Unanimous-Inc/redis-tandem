@@ -13,7 +13,7 @@
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
 import { Reply } from "./resp.tdm";
-import { RedisReplyError } from "./errors.tdm";
+import { RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
 
@@ -604,10 +604,14 @@ export class Client {
     if (this.options.protocol !== undefined) o.protocol = this.options.protocol;
     if (this.options.timeout !== undefined) o.timeout = this.options.timeout;
     const conn = await connectConnection(o);
-    conn.timeout = 0;
     conn.capturePush = true;
     const sub = new Subscription(conn, handler);
-    await sub.start(channels);
+    try {
+      await sub.start(channels);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
     return sub;
   }
 
@@ -819,6 +823,7 @@ export class Subscription {
     let confirmed = 0;
     while (confirmed < channels.length) {
       const r = await this.conn.readReply("SUBSCRIBE", false);
+      if (r.isError()) throw replyError(r.text, "SUBSCRIBE");
       const kind = pubsubKind(r);
       if (kind === "subscribe") {
         confirmed++;
@@ -826,6 +831,9 @@ export class Subscription {
       }
       this.deliver(r);
     }
+    // The confirmation is bounded by the connection timeout; once every channel
+    // is confirmed the subscription waits for messages with no deadline.
+    this.conn.timeout = 0;
     this.listen();
   }
 
