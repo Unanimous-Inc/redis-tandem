@@ -6,7 +6,7 @@
 import { connect } from "../src/main.tdm";
 import { parseUrl } from "../src/url.tdm";
 import { runAll } from "./workloads.tdm";
-import { BenchmarkRow, formatRate, parseBenchmarkCsv, ratio } from "./stats.tdm";
+import { BenchmarkRow, formatRate, parseBenchmarkCsv, ratio, rpsFor } from "./stats.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
@@ -36,7 +36,7 @@ for (let i = 0; i < results.length; i++) {
   const r = results[i];
   const pipelined = r.name.indexOf("pipelined") >= 0;
   const test = r.name.startsWith("SET") ? "SET" : "GET";
-  const other = haveBenchmark ? rowFor(pipelined ? rowsP : rows1, test) : 0;
+  const other = haveBenchmark ? rpsFor(pipelined ? rowsP : rows1, test) : 0;
   const otherText = haveBenchmark ? formatRate(other) : "-";
   const ratioText = haveBenchmark ? formatRate(ratio(r.ops, other)) : "-";
   println(r.name + " | " + formatRate(r.ops) + " | " + otherText + " | " + ratioText);
@@ -53,11 +53,4 @@ fn benchmark(host: string, port: number, requests: number, pipeline: number): Be
     throw new Error("redis-benchmark exited with " + String(r.code) + ": " + r.stderr);
   }
   return parseBenchmarkCsv(r.stdout);
-}
-
-fn rowFor(rows: BenchmarkRow[], test: string): number {
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i].test === test) return rows[i].rps;
-  }
-  return 0;
 }

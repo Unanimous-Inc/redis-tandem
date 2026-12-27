@@ -54,3 +54,11 @@ fn unquote(field: string): string {
   }
   return f;
 }
+
+// The rate a test reported in the parsed rows, or zero when it is absent.
+export fn rpsFor(rows: BenchmarkRow[], test: string): number {
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].test === test) return rows[i].rps;
+  }
+  return 0;
+}
