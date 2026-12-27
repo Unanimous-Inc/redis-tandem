@@ -1316,12 +1316,13 @@ export class Subscription {
       return;
     }
     if (kind === "pmessage") {
+      const pattern = asString(items[1], "SUBSCRIBE");
       const ch = asString(items[2], "SUBSCRIBE");
       const msg = asString(items[3], "SUBSCRIBE");
       this.delivered++;
-      this.received.push({ channel: ch, message: msg });
+      this.received.push({ pattern: pattern, channel: ch, message: msg });
       const h: any = this.handler;
-      if (h !== null) h(ch === null ? "" : ch, msg === null ? "" : msg);
+      if (h !== null) h(pattern === null ? "" : pattern, ch === null ? "" : ch, msg === null ? "" : msg);
       return;
     }
   }
