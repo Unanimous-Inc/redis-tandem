@@ -107,15 +107,25 @@ jobs:
             ~/tandem
             ~/.cache/tandem
           key: tandem-${{ env.TANDEM_REV }}-${{ runner.os }}
+      - name: Start a sentinel
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq redis-server
+          printf 'port 26379\nsentinel monitor mymaster 127.0.0.1 6379 1\nsentinel down-after-milliseconds mymaster 5000\nsentinel failover-timeout mymaster 10000\n' > /tmp/sentinel.conf
+          redis-sentinel /tmp/sentinel.conf --daemonize yes
+          sleep 1
       - name: Integration cases
         env:
           TANDEM: /home/runner/tandem/bin/tandem
           REDIS_HOST: 127.0.0.1
           REDIS_PORT: "6379"
+          REDIS_SENTINEL_PORT: "26379"
         run: ./tests/run.sh integration
       - name: Examples against a server
         env:
           TANDEM: /home/runner/tandem/bin/tandem
+          REDIS_SENTINEL_PORT: "26379"
         run: |
           set -euo pipefail
           for f in examples/*.tdm; do
