@@ -19,19 +19,31 @@ const results = await runAll(c, key, requests, pipeline);
 await c.del(key);
 c.close();
 
-const rows1 = benchmark(u.host, u.port, requests, 1);
-const rowsP = benchmark(u.host, u.port, requests, pipeline);
+let rows1: BenchmarkRow[] = [];
+let rowsP: BenchmarkRow[] = [];
+let haveBenchmark = true;
+try {
+  rows1 = benchmark(u.host, u.port, requests, 1);
+  rowsP = benchmark(u.host, u.port, requests, pipeline);
+} catch (e) {
+  haveBenchmark = false;
+  println("redis-benchmark is not available: " + String(e));
+  println("install redis-tools (redis-benchmark) to compare");
+}
 
 println("workload | tandem ops/s | redis-benchmark ops/s | ratio");
 for (let i = 0; i < results.length; i++) {
   const r = results[i];
   const pipelined = r.name.indexOf("pipelined") >= 0;
   const test = r.name.startsWith("SET") ? "SET" : "GET";
-  const other = rowFor(pipelined ? rowsP : rows1, test);
-  println(r.name + " | " + formatRate(r.ops) + " | " + formatRate(other) + " | " + formatRate(ratio(r.ops, other)));
+  const other = haveBenchmark ? rowFor(pipelined ? rowsP : rows1, test) : 0;
+  const otherText = haveBenchmark ? formatRate(other) : "-";
+  const ratioText = haveBenchmark ? formatRate(ratio(r.ops, other)) : "-";
+  println(r.name + " | " + formatRate(r.ops) + " | " + otherText + " | " + ratioText);
 }
 const load = os.loadavg();
 println("requests " + String(requests) + " pipeline " + String(pipeline) + " load " + formatRate(load[0]) + " " + formatRate(load[1]) + " " + formatRate(load[2]));
+if (!haveBenchmark) os.setExitCode(1);
 
 fn benchmark(host: string, port: number, requests: number, pipeline: number): BenchmarkRow[] {
   const args: string[] = ["-h", host, "-p", String(port), "-t", "set,get", "-n", String(requests), "-c", "1", "-P", String(pipeline), "-d", "5", "--csv"];
