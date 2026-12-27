@@ -1458,7 +1458,7 @@ export class Cache {
 
   private handlePush(r: Reply): void {
     if (r.kind !== PUSH) return;
-    const items = asArray(r, "");
+    const items = r.items;
     if (items.length === 0) return;
     const kind = asString(items[0], "");
     if (kind !== "invalidate") return;
