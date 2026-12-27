@@ -171,6 +171,7 @@ export class Connection {
     if (this.closed) throw closedError(commandName(args));
     const chunks: Chunk[] = [];
     encodeInto(args, chunks);
+    this.stats.commands++;
     this.sendChunks(chunks, commandName(args));
   }
 
@@ -185,6 +186,7 @@ export class Connection {
         this.closed = true;
         throw new RedisConnectionError("send failed: " + String(e), "SEND", command);
       }
+      this.stats.bytesSent += sent;
       if (sent < want) {
         this.closed = true;
         net.shutdown(this.fd, "both");
@@ -229,6 +231,7 @@ export class Connection {
     for (let i = 0; i < commands.length; i++) {
       encodeInto(commands[i], chunks);
     }
+    this.stats.commands += commands.length;
     this.sendChunks(chunks, commands.length === 1 ? commandName(commands[0]) : "");
 
     const out: Reply[] = [];
