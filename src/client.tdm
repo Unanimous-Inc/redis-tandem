@@ -13,7 +13,7 @@
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
 import { Reply, NULL } from "./resp.tdm";
-import { RedisReplyError, replyError } from "./errors.tdm";
+import { RedisError, RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
 
@@ -64,6 +64,13 @@ export interface XAddOptions {
 export interface XReadOptions {
   count?: number;
   block?: number;
+}
+
+export interface XTrimOptions {
+  maxlen?: number;
+  minid?: string;
+  approximate?: boolean;
+  limit?: number;
 }
 
 // One page of a SCAN: the cursor to ask with next, and the keys this page
@@ -668,6 +675,38 @@ export class Client {
     for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
     const r = await this.conn.call(args as Value[]);
     return streamReads(r, "XREAD");
+  }
+
+  async xdel(key: string, ...ids: string[]): number {
+    const args: any[] = ["XDEL", key];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XDEL");
+    return n === null ? 0 : n;
+  }
+
+  // Trim a stream to a length or a minimum id, exactly or approximately, with
+  // an optional LIMIT on how many entries one call may remove.
+  async xtrim(key: string, options: XTrimOptions): number {
+    const args: any[] = ["XTRIM", key];
+    if (options.maxlen !== undefined) {
+      args.push("MAXLEN");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(String(options.maxlen));
+    } else if (options.minid !== undefined) {
+      args.push("MINID");
+      args.push(options.approximate === true ? "~" : "=");
+      args.push(options.minid);
+    } else {
+      throw new RedisError("xtrim needs maxlen or minid", "ARGS", "XTRIM", true);
+    }
+    if (options.limit !== undefined) {
+      args.push("LIMIT");
+      args.push(String(options.limit));
+    }
+    const r = await this.conn.call(args as Value[]);
+    const n = asNumber(r, "XTRIM");
+    return n === null ? 0 : n;
   }
 
   // ---- transactions -------------------------------------------------------
