@@ -1,0 +1,44 @@
+// A pattern subscription on a RESP3 connection: the psubscribe confirmation
+// and the pmessage arrive as pushes, and the handler gets the pattern, the
+// channel and the message.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const main = await srv.accept();
+  const helloMain = main.command();
+  assert(helloMain[0] === "HELLO" && helloMain[1] === "3", "the client handshake read " + helloMain.join(" "));
+  main.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  const peer = await srv.accept();
+  const hello = peer.command();
+  assert(hello[0] === "HELLO" && hello[1] === "3", "the subscription handshake read " + hello.join(" "));
+  peer.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  const cmd = peer.command();
+  assert(cmd[0] === "PSUBSCRIBE" && cmd[1] === "news.*", "the server read " + cmd.join(" "));
+  peer.send(">3\r\n$10\r\npsubscribe\r\n$6\r\nnews.*\r\n:1\r\n");
+  peer.send(">4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.one\r\n$5\r\nhello\r\n");
+  await delay(100);
+  peer.close();
+  main.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port) + "?protocol=3", 2000);
+const seen: string[] = [];
+const sub = await c.psubscribe(["news.*"], (pattern: string, channel: string, message: string): void => {
+  seen.push(pattern + "|" + channel + "=" + message);
+});
+await delay(150);
+assert(seen.length === 1, "the pattern subscriber saw " + seen.length + " messages: " + seen.join(","));
+assert(seen[0] === "news.*|news.one=hello", "the pattern message was " + seen[0]);
+assert(sub.delivered === 1, "the subscription counted " + sub.delivered);
+assert(sub.closed === false, "the subscription closed on a push");
+sub.close();
+c.close();
+srv.close();
+await serving;
+println("0039-resp3-pattern-subscription-delivers-pushes ok");
