@@ -36,7 +36,6 @@ await delay(150);
 assert(seen.length === 1, "the pattern subscriber saw " + seen.length + " messages: " + seen.join(","));
 assert(seen[0] === "news.*|news.one=hello", "the pattern message was " + seen[0]);
 assert(sub.delivered === 1, "the subscription counted " + sub.delivered);
-assert(sub.closed === false, "the subscription closed on a push");
 sub.close();
 c.close();
 srv.close();

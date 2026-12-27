@@ -23,7 +23,7 @@ const serving = (async (): void => {
   // The message lands before the confirmation for the channel.
   peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nearly\r\n");
   peer.send(">3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
-  peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nlate\r\n");
+  peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$4\r\nlate\r\n");
   await delay(100);
   peer.close();
   main.close();
