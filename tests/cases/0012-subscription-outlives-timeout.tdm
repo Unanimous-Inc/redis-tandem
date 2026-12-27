@@ -7,6 +7,9 @@ import { FakeServer } from "../lib/fake.tdm";
 const srv = new FakeServer();
 
 const serving = (async (): void => {
+  // The client's own connection is accepted first; the subscription opens a
+  // second one of its own.
+  const main = await srv.accept();
   const peer = await srv.accept();
   const cmd = peer.command();
   assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
@@ -16,6 +19,7 @@ const serving = (async (): void => {
   peer.send("*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
   await delay(100);
   peer.close();
+  main.close();
 })();
 
 const c = await connect("redis://127.0.0.1:" + String(srv.port), 300);

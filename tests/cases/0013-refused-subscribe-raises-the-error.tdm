@@ -8,6 +8,9 @@ const srv = new FakeServer();
 let closed = false;
 
 const serving = (async (): void => {
+  // The client's own connection is accepted first; the subscription opens a
+  // second one of its own.
+  const main = await srv.accept();
   const peer = await srv.accept();
   const cmd = peer.command();
   assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
@@ -17,6 +20,7 @@ const serving = (async (): void => {
   } catch (e) {
     closed = true;
   }
+  main.close();
 })();
 
 const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
