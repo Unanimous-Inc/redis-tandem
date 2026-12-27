@@ -1,0 +1,47 @@
+// With BCAST and a prefix, only keys under the prefix are cached and
+// invalidated; a key outside it is read from the server every time. Closing
+// the cache turns tracking off and refuses further reads.
+
+import { connect, RedisError } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0218:");
+const inside = p + "one";
+const outside = "tandem:outside:0218";
+const c = await connect(redisUrl());
+const other = await connect(redisUrl());
+await c.set(inside, "1");
+await c.set(outside, "x");
+
+const cache = await c.cache({ prefixes: [p], bcast: true });
+assert(await cache.get(inside) === "1", "the prefixed read was wrong");
+assert(await cache.get(inside) === "1", "the cached prefixed read was wrong");
+assert(await cache.get(outside) === "x", "the outside read was wrong");
+assert(await cache.get(outside) === "x", "the second outside read was wrong");
+assert(cache.stats.hits === 1, "hits were " + String(cache.stats.hits));
+assert(cache.stats.misses === 3, "misses were " + String(cache.stats.misses));
+assert(cache.size() === 1, "the cache held " + String(cache.size()) + " keys");
+
+await other.set(inside, "2");
+let waited = 0;
+while (cache.stats.invalidations === 0 && waited < 2000) {
+  await delay(10);
+  waited += 10;
+}
+assert(cache.stats.invalidations >= 1, "no invalidation arrived in " + String(waited) + " ms");
+assert(await cache.get(inside) === "2", "the read after the invalidation was wrong");
+
+await cache.close();
+assert(cache.closed === true, "the cache was not closed");
+try {
+  await cache.get(inside);
+  assert(false, "a closed cache served a read");
+} catch (e) {
+  assert(e is RedisError, "the closed cache raised " + String(e));
+  assert(e is RedisError ? e.code === "CLOSED" : false, "the closed cache code was " + (e is RedisError ? e.code : "?"));
+}
+
+await c.del(inside, outside);
+c.close();
+other.close();
+println("0218-cache-prefixes-and-close ok");
