@@ -14,7 +14,7 @@
 // to the sentinel's `+switch-master` channel and swaps the client for the new
 // primary when a failover happens.
 
-import { connect } from "./client.tdm";
+import { Client, connect } from "./client.tdm";
 import { RedisError } from "./errors.tdm";
 import { asArray, asString } from "./reply.tdm";
 
@@ -61,4 +61,54 @@ export async fn discoverPrimary(sentinels: string[], masterName: string, timeout
     }
   }
   throw new RedisError("no sentinel answered for " + masterName, "SENTINEL", "SENTINEL", false);
+}
+
+// Connect to one address the sentinels named.
+async fn connectAddress(addr: MasterAddress, timeout: number): Client {
+  const host = addr.host.indexOf(":") >= 0 ? "[" + addr.host + "]" : addr.host;
+  return await connect("redis://" + host + ":" + String(addr.port), timeout);
+}
+
+// A client for the primary a sentinel set names, plus the sentinel set it came
+// from so it can be asked again after a failover.
+export class SentinelClient {
+  sentinels: string[] = [];
+  masterName: string = "";
+  timeout: number = 5000;
+  master: MasterAddress = new MasterAddress();
+  client: Client;
+
+  constructor(client: Client, sentinels: string[], masterName: string, timeout: number) {
+    this.client = client;
+    this.sentinels = sentinels;
+    this.masterName = masterName;
+    this.timeout = timeout;
+  }
+
+  // Ask the sentinels again and connect to the primary they name now. The
+  // current client is kept when the address has not changed and is still
+  // open; the old client is closed when it is replaced.
+  async refresh(): Client {
+    const addr = await discoverPrimary(this.sentinels, this.masterName, this.timeout);
+    if (addr.host === this.master.host && addr.port === this.master.port && !this.client.isClosed()) {
+      return this.client;
+    }
+    const next = await connectAddress(addr, this.timeout);
+    const old = this.client;
+    this.client = next;
+    this.master = addr;
+    old.close();
+    return next;
+  }
+}
+
+// The door: a sentinel set and a master name in, a client for the primary out.
+//
+//     const s = await connectSentinel(["redis://127.0.0.1:26379"], "mymaster");
+export async fn connectSentinel(sentinels: string[], masterName: string, timeout: number = 5000): SentinelClient {
+  const addr = await discoverPrimary(sentinels, masterName, timeout);
+  const c = await connectAddress(addr, timeout);
+  const s = new SentinelClient(c, sentinels, masterName, timeout);
+  s.master = addr;
+  return s;
 }
