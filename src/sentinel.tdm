@@ -63,10 +63,33 @@ export async fn discoverPrimary(sentinels: string[], masterName: string, timeout
   throw new RedisError("no sentinel answered for " + masterName, "SENTINEL", "SENTINEL", false);
 }
 
-// Connect to one address the sentinels named.
+// What the server says it is: "master", "slave" or "sentinel".
+async fn roleOf(c: Client): string {
+  const r = await c.call(["ROLE"]);
+  const items = asArray(r, "ROLE");
+  if (items.length === 0) return "";
+  const s = asString(items[0], "ROLE");
+  return s === null ? "" : s;
+}
+
+// Connect to one address and insist that it is the primary. A replica is
+// closed and refused with READONLY: writes sent to it would be refused by the
+// server anyway, and a stale sentinel answer must not look like a working
+// primary.
 async fn connectAddress(addr: MasterAddress, timeout: number): Client {
   const host = addr.host.indexOf(":") >= 0 ? "[" + addr.host + "]" : addr.host;
-  return await connect("redis://" + host + ":" + String(addr.port), timeout);
+  const c = await connect("redis://" + host + ":" + String(addr.port), timeout);
+  try {
+    const role = await roleOf(c);
+    if (role !== "master") {
+      const what = role === "" ? "not a primary" : "a " + role;
+      throw new RedisError("the server at " + addr.host + ":" + String(addr.port) + " is " + what + ", not the primary", "READONLY", "ROLE", false);
+    }
+  } catch (e) {
+    c.close();
+    throw e;
+  }
+  return c;
 }
 
 // A client for the primary a sentinel set names, plus the sentinel set it came
