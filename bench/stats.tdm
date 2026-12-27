@@ -62,3 +62,9 @@ export fn rpsFor(rows: BenchmarkRow[], test: string): number {
   }
   return 0;
 }
+
+// `text` padded with spaces to `width` columns, for a table.
+export fn padRight(text: string, width: number): string {
+  if (text.length >= width) return text;
+  return text.padEnd(width, " ");
+}

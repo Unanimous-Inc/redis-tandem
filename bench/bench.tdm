@@ -5,7 +5,7 @@
 
 import { connect } from "../src/main.tdm";
 import { runAll } from "./workloads.tdm";
-import { formatRate } from "./stats.tdm";
+import { formatRate, padRight } from "./stats.tdm";
 
 const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
 const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
@@ -16,7 +16,7 @@ const c = await connect(url);
 const results = await runAll(c, key, requests, pipeline);
 for (let i = 0; i < results.length; i++) {
   const r = results[i];
-  println(r.name + " " + formatRate(r.ops) + " ops/s " + String(r.requests) + " requests " + String(r.ms) + " ms");
+  println(padRight(r.name, 22) + " " + padRight(formatRate(r.ops), 12) + " ops/s " + String(r.requests) + " requests " + String(r.ms) + " ms");
 }
 await c.del(key);
 c.close();

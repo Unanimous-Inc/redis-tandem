@@ -1,6 +1,6 @@
 // The benchmark's arithmetic and its redis-benchmark CSV parser.
 
-import { BenchmarkRow, opsPerSecond, ratio, formatRate, parseBenchmarkCsv, rpsFor } from "../../bench/stats.tdm";
+import { BenchmarkRow, opsPerSecond, ratio, formatRate, parseBenchmarkCsv, rpsFor, padRight } from "../../bench/stats.tdm";
 
 assert(opsPerSecond(1000, 500) === 2000, "opsPerSecond was " + String(opsPerSecond(1000, 500)));
 assert(opsPerSecond(1000, 0) === 0, "opsPerSecond with zero ms was " + String(opsPerSecond(1000, 0)));
@@ -11,6 +11,9 @@ assert(ratio(100, 0) === 0, "ratio with zero denominator was " + String(ratio(10
 
 assert(formatRate(1234.56) === "1234.6", "formatRate was " + formatRate(1234.56));
 assert(formatRate(0.53) === "0.5", "formatRate was " + formatRate(0.53));
+
+assert(padRight("ab", 5) === "ab   ", "padRight was '" + padRight("ab", 5) + "'");
+assert(padRight("abcdef", 3) === "abcdef", "padRight cut a long string to '" + padRight("abcdef", 3) + "'");
 
 const csv = "\"test\",\"rps\",\"avg_latency_ms\",\"min_latency_ms\",\"p50_latency_ms\",\"p95_latency_ms\",\"p99_latency_ms\",\"max_latency_ms\"\n\"SET\",\"6060.61\",\"0.153\",\"0.024\",\"0.047\",\"0.655\",\"1.487\",\"5.807\"\n\"GET\",\"17241.38\",\"0.047\",\"0.024\",\"0.039\",\"0.079\",\"0.335\",\"1.527\"\n";
 const rows = parseBenchmarkCsv(csv);
