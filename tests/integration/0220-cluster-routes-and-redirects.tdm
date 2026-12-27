@@ -1,0 +1,32 @@
+// Against a real cluster: the slot map comes from CLUSTER SLOTS, commands
+// reach the node that owns the key, and keys that share a hash tag share a
+// slot.
+
+import { connectCluster, asString } from "../../src/main.tdm";
+import { redisHost, prefix } from "../lib/redis.tdm";
+
+const clusterPort = os.getenv("REDIS_CLUSTER_PORT");
+const port = clusterPort === undefined || clusterPort === "" ? 7000 : Number(clusterPort);
+const c = await connectCluster(["redis://" + redisHost() + ":" + String(port)], 5000);
+assert(c.nodes.length === 3, "the cluster had " + String(c.nodes.length) + " nodes");
+assert(c.slotOf("foo") === 12182, "slotOf(foo) was " + String(c.slotOf("foo")));
+
+const p = prefix("0220:");
+const keys = [p + "foo", p + "bar", p + "baz"];
+for (let i = 0; i < keys.length; i++) {
+  assert(asString(await c.cmd("SET", keys[i], "v" + String(i)), "SET") === "OK", "SET " + keys[i] + " failed");
+}
+for (let i = 0; i < keys.length; i++) {
+  assert(asString(await c.cmd("GET", keys[i]), "GET") === "v" + String(i), "GET " + keys[i] + " was wrong");
+}
+const tagged = p + "{tag}one";
+const tagged2 = p + "{tag}two";
+assert(c.slotOf(tagged) === c.slotOf(tagged2), "keys sharing a hash tag landed in different slots");
+const owner = await c.clientFor(tagged);
+await owner.set(tagged, "tagged");
+assert(await owner.get(tagged) === "tagged", "the client for the slot did not read the key");
+await owner.del(tagged, tagged2);
+for (let i = 0; i < keys.length; i++) await c.cmd("DEL", keys[i]);
+c.close();
+assert(c.closed === true, "the cluster client was not closed");
+println("0220-cluster-routes-and-redirects ok");
