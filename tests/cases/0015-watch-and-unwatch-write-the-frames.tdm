@@ -1,0 +1,50 @@
+// WATCH and UNWATCH write the frames Redis expects, and a watched transaction
+// that runs answers its results.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "WATCH a b", "WATCH read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "UNWATCH", "UNWATCH read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "WATCH a", "WATCH read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "MULTI", "MULTI read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SET a 1", "SET read " + cmd.join(" "));
+  peer.send("+QUEUED\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "EXEC", "EXEC read " + cmd.join(" "));
+  peer.send("*1\r\n+OK\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+await c.watch("a", "b");
+await c.unwatch();
+await c.watch("a");
+const tx = await c.multi();
+await tx.set("a", "1");
+const results = await tx.exec();
+assert(results !== null && results.length === 1 && results[0] === "OK", "a watched EXEC answered wrong");
+c.close();
+srv.close();
+await serving;
+println("0015-watch-and-unwatch-write-the-frames ok");
