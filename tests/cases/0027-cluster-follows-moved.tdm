@@ -1,0 +1,45 @@
+// A MOVED reply moves the slot to the node it names and the command is
+// retried there; the next command for the slot goes straight to the new node.
+
+import { connectCluster, asString } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const a = new FakeServer();
+const b = new FakeServer();
+const aPort = String(a.port);
+const bPort = String(b.port);
+
+const serving = (async (): void => {
+  const ac = await a.accept();
+  let cmd = ac.command();
+  assert(cmd.join(" ") === "CLUSTER SLOTS", "the seed read " + cmd.join(" "));
+  // Everything starts on A.
+  ac.send("*1\r\n*3\r\n:0\r\n:16383\r\n*3\r\n$9\r\n127.0.0.1\r\n:" + aPort + "\r\n$40\r\n0000000000000000000000000000000000000001\r\n");
+
+  // foo is slot 12182: A says it moved to B.
+  cmd = ac.command();
+  assert(cmd.join(" ") === "SET foo 1", "A read " + cmd.join(" "));
+  ac.send("-MOVED 12182 127.0.0.1:" + bPort + "\r\n");
+
+  // The retry goes to B, without ASKING.
+  const bc = await b.accept();
+  cmd = bc.command();
+  assert(cmd.join(" ") === "SET foo 1", "B read " + cmd.join(" "));
+  bc.send("+OK\r\n");
+
+  // The next command for the slot goes straight to B.
+  cmd = bc.command();
+  assert(cmd.join(" ") === "GET foo", "B read " + cmd.join(" "));
+  bc.send("$1\r\n1\r\n");
+})();
+
+const c = await connectCluster(["redis://127.0.0.1:" + String(a.port)]);
+assert(asString(await c.cmd("SET", "foo", "1"), "SET") === "OK", "the redirected SET did not answer OK");
+const moved = c.nodeForSlot(12182);
+assert(moved !== null && moved.port === b.port, "slot 12182 did not move to B");
+assert(asString(await c.cmd("GET", "foo"), "GET") === "1", "the GET after the move was wrong");
+c.close();
+a.close();
+b.close();
+await serving;
+println("0027-cluster-follows-moved ok");
