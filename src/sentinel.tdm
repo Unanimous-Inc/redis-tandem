@@ -101,6 +101,7 @@ export class SentinelClient {
   master: MasterAddress = new MasterAddress();
   client: Client;
   subscription: Subscription | null = null;
+  closed: boolean = false;
 
   constructor(client: Client, sentinels: string[], masterName: string, timeout: number) {
     this.client = client;
@@ -113,6 +114,9 @@ export class SentinelClient {
   // current client is kept when the address has not changed and is still
   // open; the old client is closed when it is replaced.
   async refresh(): Client {
+    if (this.closed) {
+      throw new RedisError("the sentinel client is closed", "CLOSED", "SENTINEL", false);
+    }
     const addr = await discoverPrimary(this.sentinels, this.masterName, this.timeout);
     if (addr.host === this.master.host && addr.port === this.master.port && !this.client.isClosed()) {
       return this.client;
@@ -129,6 +133,9 @@ export class SentinelClient {
   // when it fires. The handler is called with the new client; without one the
   // new client is still installed on `this.client`.
   async follow(handler: any = null): void {
+    if (this.closed) {
+      throw new RedisError("the sentinel client is closed", "CLOSED", "SENTINEL", false);
+    }
     const current = this.subscription;
     if (current !== null && !current.closed) return;
     const onMessage = (channel: string, message: string): void => {
@@ -171,6 +178,16 @@ export class SentinelClient {
     } catch (e) {
       // The new primary is not reachable yet; refresh() or the next switch retries.
     }
+  }
+
+  close(): void {
+    this.closed = true;
+    const sub = this.subscription;
+    if (sub !== null) {
+      sub.close();
+      this.subscription = null;
+    }
+    this.client.close();
   }
 }
 
