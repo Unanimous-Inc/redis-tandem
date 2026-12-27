@@ -224,6 +224,30 @@ cluster client raises `RedisError` code `CLOSED`). `keySlot(key)`, `hashTag(key)
 and `crc16(bytes)` are exported too: keys that share a hash tag
 (`{user1000}.following`) hash the tag, so they land in the same slot.
 
+### stats: what a connection and a pool have done
+
+```tandem
+const stats = c.stats();
+println(stats.commands, "commands", stats.replies, "replies");
+const pool = new Pool(url, 2);
+await pool.withClient(async (conn): string => {
+  const r = await conn.call(["PING"]);
+  return r.kind;
+});
+const ps = pool.stats();
+println(ps.acquired, "acquired", ps.reused, "reused", ps.opened, "opened");
+pool.close();
+```
+
+`c.stats()` answers the connection's `ConnectionStats`: `commands` written
+(including each command in a pipeline), `replies` read, `errors` (error replies),
+`pushes` (RESP3 pushes), `bytesSent`, `bytesReceived` and `timeouts` (reads that
+ran out of time). `pool.stats()` answers a `PoolStats` snapshot: `acquired`
+(acquires that returned a connection), `reused` (served from the idle list),
+`opened` (connections dialed), `closed` (connections the pool closed), `dropped`
+(dead idle connections discarded), `waited` (acquires that had to wait for a
+free slot), and `inUse`, `idle` and `size` for what the pool holds right now.
+
 ### eval
 
 ```tandem
@@ -271,6 +295,7 @@ survived it.
 | scripting | `eval`, `evalsha`, `scriptLoad` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
+| stats | `c.stats()` (`commands`, `replies`, `errors`, `pushes`, `bytesSent`, `bytesReceived`, `timeouts`), `pool.stats()` (`acquired`, `reused`, `opened`, `closed`, `dropped`, `waited`, `inUse`, `idle`, `size`) |
 
 ## Connections
 
@@ -289,8 +314,8 @@ retried behind its back.
 
 The client is in the tree: the RESP codec, the connection, the pool, the
 command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
-discovery and failover, cluster routing and redirects, scripting, the examples
-and the integration cases.
+discovery and failover, cluster routing and redirects, connection and pool
+stats, scripting, the examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.

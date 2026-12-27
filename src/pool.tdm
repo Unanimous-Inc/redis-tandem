@@ -21,6 +21,21 @@ const DEFAULT_SIZE: number = 8;
 const DEFAULT_IDLE_MS: number = 30000;
 const DEFAULT_TIMEOUT: number = 5000;
 
+// What a pool has done: acquires served, connections reused, opened and
+// closed, dead idle connections dropped, acquires that had to wait, and the
+// connections held right now.
+export class PoolStats {
+  acquired: number = 0;
+  reused: number = 0;
+  opened: number = 0;
+  closed: number = 0;
+  dropped: number = 0;
+  waited: number = 0;
+  inUse: number = 0;
+  idle: number = 0;
+  size: number = 0;
+}
+
 export class Pool {
   url: string;
   max: number;
@@ -32,6 +47,11 @@ export class Pool {
   created: number = 0;
   reconnects: number = 0;
   healthChecks: number = 0;
+  acquired: number = 0;
+  reused: number = 0;
+  dropped: number = 0;
+  waited: number = 0;
+  closedConnections: number = 0;
   closed: boolean = false;
   waiters: any[] = [];
 
@@ -89,31 +109,58 @@ export class Pool {
       const conn: any = this.idle.pop();
       const since: any = this.idleSince.pop();
       if (conn.isClosed()) {
+        this.dropped++;
         this.total--;
         continue;
       }
       if (this.idleTimeout >= 0 && Date.now() - (since as number) > this.idleTimeout) {
         const ok = await this.stillAlive(conn as Connection);
         if (!ok) {
+          this.dropped++;
           this.total--;
           continue;
         }
       }
+      this.reused++;
+      this.acquired++;
       return conn as Connection;
     }
     if (this.total < this.max) {
-      return await this.dial();
+      const c = await this.dial();
+      this.acquired++;
+      return c;
     }
-    return await new Promise((resolve: any, reject: any): void => {
-      this.waiters.push({ resolve: resolve, reject: reject });
-    });
+    this.waited++;
+    const w: any = Promise.withResolvers();
+    this.waiters.push({ resolve: w.resolve, reject: w.reject });
+    const waited: any = await w.promise;
+    if (waited !== null) this.acquired++;
+    return waited;
+  }
+
+  // A snapshot of what the pool has done and what it holds now.
+  stats(): PoolStats {
+    const s = new PoolStats();
+    s.acquired = this.acquired;
+    s.reused = this.reused;
+    s.opened = this.created;
+    s.closed = this.closedConnections;
+    s.dropped = this.dropped;
+    s.waited = this.waited;
+    s.idle = this.idle.length;
+    s.size = this.total;
+    s.inUse = this.total - this.idle.length;
+    return s;
   }
 
   // Hand the connection back. A connection that broke, or one that was handed
   // straight to a waiter, never touches the idle list.
   release(conn: Connection): void {
     if (this.closed || conn.isClosed()) {
-      conn.close();
+      if (!conn.isClosed()) {
+        conn.close();
+        this.closedConnections++;
+      }
       if (this.total > 0) this.total--;
       this.wakeOne();
       return;
@@ -129,6 +176,7 @@ export class Pool {
       return;
     }
     conn.close();
+    this.closedConnections++;
     if (this.total > 0) this.total--;
   }
 
@@ -144,7 +192,10 @@ export class Pool {
   // that was woken with no connection dials its own.
   async withClient(body: any): any {
     let conn: any = await this.acquire();
-    if (conn === null) conn = await this.dial();
+    if (conn === null) {
+      conn = await this.dial();
+      this.acquired++;
+    }
     try {
       const out: any = await body(conn as Connection);
       this.release(conn as Connection);
@@ -160,6 +211,7 @@ export class Pool {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.closedConnections += this.idle.length;
     for (let i = 0; i < this.idle.length; i++) this.idle[i].close();
     this.idle = [];
     this.idleSince = [];

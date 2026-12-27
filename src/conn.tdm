@@ -69,6 +69,18 @@ async fn readSome(fd: number): number[] {
   return net.recvBytes(fd, 65536);
 }
 
+// What one connection has done: commands written, replies read, refusals
+// raised, pushes dispatched, bytes moved and timeouts hit.
+export class ConnectionStats {
+  commands: number = 0;
+  replies: number = 0;
+  errors: number = 0;
+  pushes: number = 0;
+  bytesSent: number = 0;
+  bytesReceived: number = 0;
+  timeouts: number = 0;
+}
+
 export class Connection {
   fd: number = -1;
   parser: Parser = new Parser();
@@ -81,6 +93,7 @@ export class Connection {
   options: ConnectOptions = {};
   host: string = "";
   port: number = 0;
+  stats: ConnectionStats = new ConnectionStats();
 
   constructor(fd: number, options: ConnectOptions) {
     this.fd = fd;
@@ -158,6 +171,7 @@ export class Connection {
     if (this.closed) throw closedError(commandName(args));
     const chunks: Chunk[] = [];
     encodeInto(args, chunks);
+    this.stats.commands++;
     this.sendChunks(chunks, commandName(args));
   }
 
@@ -172,6 +186,7 @@ export class Connection {
         this.closed = true;
         throw new RedisConnectionError("send failed: " + String(e), "SEND", command);
       }
+      this.stats.bytesSent += sent;
       if (sent < want) {
         this.closed = true;
         net.shutdown(this.fd, "both");
@@ -195,11 +210,16 @@ export class Connection {
       const parsed = this.parser.tryParse(command);
       if (parsed !== null) {
         if (parsed.kind === PUSH) {
+          this.stats.pushes++;
           if (this.capturePush) return parsed;
           this.dispatchPush(parsed);
           continue;
         }
-        if (parsed.isError() && raise) throw replyError(parsed.text, command);
+        this.stats.replies++;
+        if (parsed.isError()) {
+          this.stats.errors++;
+          if (raise) throw replyError(parsed.text, command);
+        }
         return parsed;
       }
       await this.readMore(command);
@@ -216,6 +236,7 @@ export class Connection {
     for (let i = 0; i < commands.length; i++) {
       encodeInto(commands[i], chunks);
     }
+    this.stats.commands += commands.length;
     this.sendChunks(chunks, commands.length === 1 ? commandName(commands[0]) : "");
 
     const out: Reply[] = [];
@@ -256,6 +277,7 @@ export class Connection {
         this.closed = true;
         throw new RedisConnectionError("EOF: the server closed the connection", "EOF", command);
       }
+      this.stats.bytesReceived += bytes.length;
       this.parser.feed(bytes);
       return;
     }
@@ -267,11 +289,15 @@ export class Connection {
     const first: any = await Promise.race([reader, timer]);
     if (first === null) {
       this.closed = true;
+      this.stats.timeouts++;
       // Shutting the socket down is what releases the coroutine in `recv`; it
       // answers 0 bytes, which the handler below has already given up on.
       net.shutdown(fd, "both");
       reader.then((bytes: number[]): void => {
-        if (bytes.length > 0) this.parser.feed(bytes);
+        if (bytes.length > 0) {
+          this.stats.bytesReceived += bytes.length;
+          this.parser.feed(bytes);
+        }
       });
       throw new RedisTimeoutError("no reply within " + this.timeout + " ms", this.timeout, command);
     }
@@ -280,6 +306,7 @@ export class Connection {
       this.closed = true;
       throw new RedisConnectionError("the server closed the connection", "EOF", command);
     }
+    this.stats.bytesReceived += bytes.length;
     this.parser.feed(bytes);
   }
 

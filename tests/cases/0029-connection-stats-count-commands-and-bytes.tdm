@@ -1,0 +1,55 @@
+// A connection counts the commands it writes, the replies it reads, the
+// refusals it raises and the bytes it moves.
+
+import { connect, RedisReplyError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const c = await srv.accept();
+  let cmd = c.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  c.send("+PONG\r\n");
+
+  cmd = c.command();
+  assert(cmd.join(" ") === "SET k v", "the server read " + cmd.join(" "));
+  c.send("+OK\r\n");
+
+  cmd = c.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  cmd = c.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  c.send("+PONG\r\n+PONG\r\n");
+
+  cmd = c.command();
+  assert(cmd.join(" ") === "INCR k", "the server read " + cmd.join(" "));
+  c.send("-ERR value is not an integer or out of range\r\n");
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+const s = c.stats();
+assert(s.commands === 0 && s.replies === 0 && s.bytesSent === 0 && s.bytesReceived === 0, "a fresh connection had stats");
+
+assert(await c.ping() === "PONG", "PING did not answer PONG");
+assert(await c.set("k", "v") === true, "SET did not answer OK");
+const batch = await c.pipeline([["PING"], ["PING"]]);
+assert(batch.length === 2, "the pipeline answered " + String(batch.length));
+try {
+  await c.call(["INCR", "k"]);
+  assert(false, "INCR on a string answered");
+} catch (e) {
+  assert(e is RedisReplyError, "the refusal was " + String(e));
+  assert(e is RedisReplyError ? e.code === "ERR" : false, "the refusal code was " + (e is RedisReplyError ? e.code : "?"));
+}
+
+assert(s.commands === 5, "commands were " + String(s.commands));
+assert(s.replies === 5, "replies were " + String(s.replies));
+assert(s.errors === 1, "errors were " + String(s.errors));
+assert(s.bytesSent === 90, "bytes sent were " + String(s.bytesSent));
+assert(s.bytesReceived === 72, "bytes received were " + String(s.bytesReceived));
+assert(s.timeouts === 0, "timeouts were " + String(s.timeouts));
+c.close();
+srv.close();
+await serving;
+println("0029-connection-stats-count-commands-and-bytes ok");
