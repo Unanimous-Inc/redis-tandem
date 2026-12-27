@@ -1,0 +1,72 @@
+// The benchmark workloads write the frames the server expects: SET and GET,
+// one command per round trip and pipelined, and runAll runs all four.
+
+import { connect } from "../../src/main.tdm";
+import { sequentialSet, sequentialGet, pipelinedSet, pipelinedGet, runAll } from "../../bench/workloads.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SET k value", "the sequential SET read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "GET k", "the sequential GET read " + cmd.join(" "));
+  peer.send("$5\r\nvalue\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SET k value", "the pipelined SET read " + cmd.join(" "));
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SET k value", "the second pipelined SET read " + cmd.join(" "));
+  peer.send("+OK\r\n+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "GET k", "the pipelined GET read " + cmd.join(" "));
+  cmd = peer.command();
+  assert(cmd.join(" ") === "GET k", "the second pipelined GET read " + cmd.join(" "));
+  peer.send("$5\r\nvalue\r\n$5\r\nvalue\r\n");
+
+  for (let i = 0; i < 2; i++) {
+    cmd = peer.command();
+    assert(cmd.join(" ") === "SET k value", "the runAll SET read " + cmd.join(" "));
+    peer.send("+OK\r\n");
+  }
+  for (let i = 0; i < 2; i++) {
+    cmd = peer.command();
+    assert(cmd.join(" ") === "GET k", "the runAll GET read " + cmd.join(" "));
+    peer.send("$5\r\nvalue\r\n");
+  }
+  for (let i = 0; i < 2; i++) {
+    cmd = peer.command();
+    assert(cmd.join(" ") === "SET k value", "the runAll pipelined SET read " + cmd.join(" "));
+  }
+  peer.send("+OK\r\n+OK\r\n");
+  for (let i = 0; i < 2; i++) {
+    cmd = peer.command();
+    assert(cmd.join(" ") === "GET k", "the runAll pipelined GET read " + cmd.join(" "));
+  }
+  peer.send("$5\r\nvalue\r\n$5\r\nvalue\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+const s1 = await sequentialSet(c, "k", 1);
+assert(s1.name === "SET sequential" && s1.requests === 1, "sequentialSet answered " + s1.name + " " + String(s1.requests));
+const g1 = await sequentialGet(c, "k", 1);
+assert(g1.name === "GET sequential" && g1.requests === 1, "sequentialGet answered " + g1.name + " " + String(g1.requests));
+const s2 = await pipelinedSet(c, "k", 2, 2);
+assert(s2.name === "SET pipelined (2)" && s2.requests === 2, "pipelinedSet answered " + s2.name + " " + String(s2.requests));
+const g2 = await pipelinedGet(c, "k", 2, 2);
+assert(g2.name === "GET pipelined (2)" && g2.requests === 2, "pipelinedGet answered " + g2.name + " " + String(g2.requests));
+const all = await runAll(c, "k", 2, 2);
+assert(all.length === 4, "runAll answered " + String(all.length) + " workloads");
+assert(all[0].name === "SET sequential" && all[1].name === "GET sequential" && all[2].name === "SET pipelined (2)" && all[3].name === "GET pipelined (2)", "runAll names were wrong");
+c.close();
+srv.close();
+await serving;
+println("0021-bench-workloads-write-the-frames ok");
