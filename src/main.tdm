@@ -25,6 +25,7 @@ export { bytesOf, utf8Decode, utf8Encode, lengthOf, bytesEqual, describeValue } 
 
 export {
   Connection,
+  ConnectionStats,
   ConnectOptions,
   connect as connectRaw,
   closedError,
@@ -45,7 +46,7 @@ export {
   CacheOptions,
   connect } from "./client.tdm";
 
-export { Pool } from "./pool.tdm";
+export { Pool, PoolStats } from "./pool.tdm";
 
 export {
   SentinelClient,
