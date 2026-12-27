@@ -709,6 +709,22 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // ---- consumer groups ----------------------------------------------------
+
+  // Create a consumer group at an id (`$` for only new entries, `0` for the
+  // whole stream). MKSTREAM creates the stream when it does not exist.
+  async xgroupCreate(key: string, group: string, id: string = "$", mkstream: boolean = false): boolean {
+    const args: any[] = ["XGROUP", "CREATE", key, group, id];
+    if (mkstream) args.push("MKSTREAM");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "XGROUP") === "OK";
+  }
+
+  async xgroupDestroy(key: string, group: string): boolean {
+    const r = await this.call(["XGROUP", "DESTROY", key, group]);
+    return asNumber(r, "XGROUP") === 1;
+  }
+
   // ---- transactions -------------------------------------------------------
 
   // MULTI, then commands on the transaction, then EXEC. A command that fails
