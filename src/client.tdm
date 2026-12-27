@@ -614,6 +614,35 @@ export class Client {
     return asString(r, "XADD");
   }
 
+  async xlen(key: string): number {
+    const r = await this.call(["XLEN", key]);
+    const n = asNumber(r, "XLEN");
+    return n === null ? 0 : n;
+  }
+
+  // Entries from start to end in id order; `-` and `+` are the ends of the
+  // stream. A count of zero or more asks the server for at most that many.
+  async xrange(key: string, start: string = "-", end: string = "+", count: number = -1): StreamEntry[] {
+    const args: any[] = ["XRANGE", key, start, end];
+    if (count >= 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    const r = await this.conn.call(args as Value[]);
+    return streamEntries(r, "XRANGE");
+  }
+
+  // The same entries from the other end: the end id comes first.
+  async xrevrange(key: string, end: string = "+", start: string = "-", count: number = -1): StreamEntry[] {
+    const args: any[] = ["XREVRANGE", key, end, start];
+    if (count >= 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    const r = await this.conn.call(args as Value[]);
+    return streamEntries(r, "XREVRANGE");
+  }
+
   // ---- transactions -------------------------------------------------------
 
   // MULTI, then commands on the transaction, then EXEC. A command that fails
