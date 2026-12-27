@@ -1322,3 +1322,41 @@ export class CacheStats {
   misses: number = 0;
   invalidations: number = 0;
 }
+
+// A local map of key to value that reads through to the client on a miss.
+export class Cache {
+  client: Client;
+  entries: any = {};
+  stats: CacheStats = new CacheStats();
+
+  constructor(client: Client) {
+    this.client = client;
+  }
+
+  // The cached value, or a read through the client.
+  async get(key: string): string | null {
+    if (this.entries[key] !== undefined) {
+      this.stats.hits++;
+      return this.entries[key];
+    }
+    this.stats.misses++;
+    const value = await this.client.get(key);
+    this.entries[key] = value;
+    return value;
+  }
+
+  // Drop one key from the local map.
+  invalidate(key: string): void {
+    delete this.entries[key];
+  }
+
+  // Drop every key from the local map.
+  clear(): void {
+    this.entries = {};
+  }
+
+  // How many keys the cache holds.
+  size(): number {
+    return Object.keys(this.entries).length;
+  }
+}
