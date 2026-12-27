@@ -59,6 +59,12 @@ const watched = await c.multi();
 await watched.set("account", "100");
 println((await watched.exec()) === null);
 
+// client-side caching: a read is served locally until the key changes
+const cache = await c.cache();
+println(await cache.get("greeting"));
+println(await cache.get("greeting"));
+await cache.close();
+
 // pub/sub on its own connection
 const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
   println(channel, message);
