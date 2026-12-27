@@ -69,6 +69,18 @@ async fn readSome(fd: number): number[] {
   return net.recvBytes(fd, 65536);
 }
 
+// What one connection has done: commands written, replies read, refusals
+// raised, pushes dispatched, bytes moved and timeouts hit.
+export class ConnectionStats {
+  commands: number = 0;
+  replies: number = 0;
+  errors: number = 0;
+  pushes: number = 0;
+  bytesSent: number = 0;
+  bytesReceived: number = 0;
+  timeouts: number = 0;
+}
+
 export class Connection {
   fd: number = -1;
   parser: Parser = new Parser();
@@ -81,6 +93,7 @@ export class Connection {
   options: ConnectOptions = {};
   host: string = "";
   port: number = 0;
+  stats: ConnectionStats = new ConnectionStats();
 
   constructor(fd: number, options: ConnectOptions) {
     this.fd = fd;
