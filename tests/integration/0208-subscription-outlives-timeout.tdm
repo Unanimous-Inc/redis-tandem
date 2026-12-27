@@ -1,0 +1,29 @@
+// Once a channel is confirmed, the subscription waits for messages with no
+// deadline: it is still listening after the client's command timeout.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0208:");
+const channel = p + "news";
+const pub = await connect(redisUrl());
+const c = await connect(redisUrl(), 300);
+const seen: string[] = [];
+const sub = await c.subscribe([channel], (ch: string, msg: string): void => {
+  seen.push(ch + "=" + msg);
+});
+
+// Wait longer than the 300 ms command timeout before publishing.
+await delay(600);
+assert(seen.length === 0, "a message arrived before one was published");
+const receivers = await pub.publish(channel, "late");
+assert(receivers >= 1, "no subscriber received the message");
+await delay(100);
+assert(seen.length === 1, "the subscriber saw " + seen.length + " messages");
+assert(seen[0] === channel + "=late", "the message was " + seen[0]);
+assert(sub.delivered === 1, "the subscription counted " + sub.delivered);
+
+sub.close();
+c.close();
+pub.close();
+println("0208-subscription-outlives-timeout ok");
