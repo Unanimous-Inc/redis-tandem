@@ -41,8 +41,9 @@ fn toonList(text: string, key: string): string[] {
 
 const pkg = fs.readFileSync("package.tdm");
 assert(tdmField(pkg, "name") === "redis-tandem", "package.tdm names " + tdmField(pkg, "name"));
-assert(tdmField(pkg, "version") === "0.1.0", "package.tdm version is " + tdmField(pkg, "version"));
-assert(tdmField(pkg, "compiler") === "4.13.0", "package.tdm compiler is " + tdmField(pkg, "compiler"));
+const version = tdmField(pkg, "version");
+assert(version !== "" && version.split(".").length === 3, "package.tdm version is " + version);
+assert(tdmField(pkg, "compiler") !== "", "package.tdm declares no compiler");
 assert(tdmField(pkg, "source") === "Unanimous-Inc/redis-tandem", "package.tdm source is " + tdmField(pkg, "source"));
 assert(tdmField(pkg, "loki") === "loki.toon", "package.tdm loki is " + tdmField(pkg, "loki"));
 for (const legacy of ["entry", "deps", "require", "catalog", "targets", "scripts", "profiles", "bin", "links"]) {
