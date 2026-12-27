@@ -30,7 +30,17 @@ export {
   closedError,
   commandName } from "./conn.tdm";
 
-export { Client, ScoredMember, ScanPage, Transaction, Subscription, connect } from "./client.tdm";
+export {
+  Client,
+  ScoredMember,
+  ScanPage,
+  StreamEntry,
+  StreamRead,
+  PendingEntry,
+  XPendingSummary,
+  Transaction,
+  Subscription,
+  connect } from "./client.tdm";
 
 export { Pool } from "./pool.tdm";
 
