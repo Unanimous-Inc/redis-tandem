@@ -1,0 +1,34 @@
+// A confirmed subscription keeps listening past the command timeout: the
+// confirmation is bounded, the wait for messages is not.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  const cmd = peer.command();
+  assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
+  peer.send("*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
+  // Wait longer than the client's 300 ms timeout before sending a message.
+  await delay(600);
+  peer.send("*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
+  await delay(100);
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 300);
+const seen: string[] = [];
+const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
+  seen.push(channel + "=" + message);
+});
+await delay(800);
+assert(seen.length === 1, "the subscriber saw " + seen.length + " messages");
+assert(seen[0] === "news=hello", "the message was " + seen[0]);
+assert(sub.delivered === 1, "the subscription counted " + sub.delivered);
+sub.close();
+c.close();
+srv.close();
+await serving;
+println("0012-subscription-outlives-timeout ok");
