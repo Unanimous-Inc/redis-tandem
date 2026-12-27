@@ -1,0 +1,23 @@
+// The client's own rates: SET and GET, sequential and pipelined, against a
+// Redis server. Prints one line per workload and the load average the run saw.
+//
+//   tandem run bench/bench.tdm -- redis://127.0.0.1:6379 10000 16
+
+import { connect } from "../src/main.tdm";
+import { runAll } from "./workloads.tdm";
+import { formatRate } from "./stats.tdm";
+
+const url = os.argv.length > 1 ? os.argv[1] : "redis://127.0.0.1:6379";
+const requests = os.argv.length > 2 ? Number(os.argv[2]) : 10000;
+const pipeline = os.argv.length > 3 ? Number(os.argv[3]) : 16;
+const key = "tandem:bench:" + String(os.pid) + ":key";
+
+const c = await connect(url);
+const results = await runAll(c, key, requests, pipeline);
+for (let i = 0; i < results.length; i++) {
+  const r = results[i];
+  println(r.name + " " + formatRate(r.ops) + " ops/s " + String(r.requests) + " requests " + String(r.ms) + " ms");
+}
+c.close();
+const load = os.loadavg();
+println("requests " + String(requests) + " pipeline " + String(pipeline) + " load " + formatRate(load[0]) + " " + formatRate(load[1]) + " " + formatRate(load[2]));
