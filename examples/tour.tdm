@@ -52,6 +52,13 @@ await tx.incr("account");
 const results = await tx.exec();
 if (results !== null) println(results[0], results[1]);
 
+// watch: a transaction aborts when a watched key changes
+await c.watch("account");
+await c.set("account", "99");
+const watched = await c.multi();
+await watched.set("account", "100");
+println((await watched.exec()) === null);
+
 // pub/sub on its own connection
 const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
   println(channel, message);
