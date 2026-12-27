@@ -54,6 +54,14 @@ export {
   connectSentinel } from "./sentinel.tdm";
 
 export {
+  ClusterClient,
+  ClusterNode,
+  connectCluster,
+  keySlot,
+  hashTag,
+  crc16 } from "./cluster.tdm";
+
+export {
   asString,
   asBytes,
   asNumber,
