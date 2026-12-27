@@ -1,0 +1,96 @@
+// A pool counts acquires, reuse, opens, drops, waits and closes.
+
+import { Pool } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  // First connection: answers the caller's PING and the health-check PING,
+  // then closes while the pool still holds it as idle.
+  const first = await srv.accept();
+  let cmd = first.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  first.send("+PONG\r\n");
+  cmd = first.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  first.send("+PONG\r\n");
+  first.close();
+
+  // Second connection: answers PINGs until the pool closes it.
+  const second = await srv.accept();
+  while (true) {
+    let c: string[] = [];
+    try {
+      c = second.command();
+    } catch (e) {
+      break;
+    }
+    if (c.length === 0) break;
+    if (c[0] === "PING") second.send("+PONG\r\n");
+    else second.send("+OK\r\n");
+  }
+})();
+
+const pool = new Pool("redis://127.0.0.1:" + String(srv.port), 1, 0, 1000);
+let s = pool.stats();
+assert(s.acquired === 0 && s.reused === 0 && s.opened === 0 && s.idle === 0 && s.size === 0, "a fresh pool had stats");
+
+// First acquire opens a connection.
+const a = await pool.acquire();
+await a.call(["PING"]);
+pool.release(a);
+s = pool.stats();
+assert(s.acquired === 1, "acquired were " + String(s.acquired));
+assert(s.opened === 1, "opened were " + String(s.opened));
+assert(s.reused === 0, "reused were " + String(s.reused));
+assert(s.idle === 1 && s.inUse === 0 && s.size === 1, "the pool held " + String(s.idle) + " idle, " + String(s.inUse) + " in use, " + String(s.size) + " total");
+
+// The second acquire reuses the idle connection after a health-check ping.
+await delay(5);
+const b = await pool.acquire();
+assert(b === a, "the idle connection was not reused");
+pool.release(b);
+s = pool.stats();
+assert(s.acquired === 2, "acquired were " + String(s.acquired));
+assert(s.reused === 1, "reused were " + String(s.reused));
+assert(s.opened === 1, "opened were " + String(s.opened));
+
+// The server closed the idle connection; the health check drops it and the
+// next acquire opens a fresh one.
+await delay(5);
+const c = await pool.acquire();
+assert(c !== a, "the dead connection was handed out again");
+await c.call(["PING"]);
+s = pool.stats();
+assert(s.dropped === 1, "dropped were " + String(s.dropped));
+assert(s.opened === 2, "opened were " + String(s.opened));
+assert(s.acquired === 3, "acquired were " + String(s.acquired));
+assert(s.reused === 1, "reused were " + String(s.reused));
+
+// A second caller waits while the only slot is in use, then gets the
+// connection when it is released.
+let waiting = false;
+const waiter = (async (): void => {
+  const d = await pool.acquire();
+  waiting = true;
+  await d.call(["PING"]);
+  pool.release(d);
+})();
+await delay(50);
+assert(waiting === false, "the waiter did not wait for the only slot");
+pool.release(c);
+await waiter;
+assert(waiting === true, "the waiter never got the connection");
+s = pool.stats();
+assert(s.waited === 1, "waited were " + String(s.waited));
+assert(s.acquired === 4, "acquired were " + String(s.acquired));
+assert(s.reused === 1, "reused were " + String(s.reused));
+
+pool.close();
+s = pool.stats();
+assert(s.closed === 1, "closed were " + String(s.closed));
+assert(s.idle === 0 && s.size === 0, "the closed pool held " + String(s.size) + " connections");
+srv.close();
+await serving;
+println("0031-pool-stats-count-reuse-drops-and-waits ok");
