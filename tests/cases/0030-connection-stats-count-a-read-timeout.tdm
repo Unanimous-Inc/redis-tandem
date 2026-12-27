@@ -1,0 +1,33 @@
+// A read that runs out of time is counted on the connection.
+
+import { connect, RedisTimeoutError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const c = await srv.accept();
+  const cmd = c.command();
+  assert(cmd.join(" ") === "PING", "the server read " + cmd.join(" "));
+  // Never answer: the client's timeout must fire.
+  await delay(1000);
+  c.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 300);
+try {
+  await c.ping();
+  assert(false, "a silent server answered PING");
+} catch (e) {
+  assert(e is RedisTimeoutError, "the failure was " + String(e));
+}
+const s = c.stats();
+assert(s.commands === 1, "commands were " + String(s.commands));
+assert(s.replies === 0, "replies were " + String(s.replies));
+assert(s.timeouts === 1, "timeouts were " + String(s.timeouts));
+assert(s.bytesSent === 14, "bytes sent were " + String(s.bytesSent));
+assert(s.bytesReceived === 0, "bytes received were " + String(s.bytesReceived));
+c.close();
+srv.close();
+await serving;
+println("0030-connection-stats-count-a-read-timeout ok");
