@@ -12,7 +12,7 @@
 //     c.close();
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
-import { Reply } from "./resp.tdm";
+import { Reply, NULL } from "./resp.tdm";
 import { RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
@@ -724,6 +724,82 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
     const m = asString(items[i], command);
     const s = asString(items[i + 1], command);
     out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+  }
+  return out;
+}
+
+// One entry of a stream: its id and the field/value pairs it carries.
+export class StreamEntry {
+  id: string = "";
+  fields: any = {};
+
+  constructor(id: string = "", fields: any = {}) {
+    this.id = id;
+    this.fields = fields;
+  }
+}
+
+// One stream's share of an XREAD or XREADGROUP answer.
+export class StreamRead {
+  stream: string = "";
+  entries: StreamEntry[] = [];
+
+  constructor(stream: string = "", entries: StreamEntry[] = []) {
+    this.stream = stream;
+    this.entries = entries;
+  }
+}
+
+// One row of the extended XPENDING form.
+export class PendingEntry {
+  id: string = "";
+  consumer: string = "";
+  idle: number = 0;
+  deliveries: number = 0;
+}
+
+// The summary XPENDING form: how many entries are pending, the smallest and
+// largest ids, and how many each consumer holds.
+export class XPendingSummary {
+  count: number = 0;
+  minId: string | null = null;
+  maxId: string | null = null;
+  consumers: any[] = [];
+}
+
+fn fieldsObject(items: Reply[], command: string): any {
+  const out: any = {};
+  for (let i = 0; i + 1 < items.length; i += 2) {
+    const k = asString(items[i], command);
+    const v = asString(items[i + 1], command);
+    out[k === null ? "" : k] = v;
+  }
+  return out;
+}
+
+fn streamEntry(reply: Reply, command: string): StreamEntry {
+  const pair = asArray(reply, command);
+  const id = pair.length > 0 ? asString(pair[0], command) : null;
+  const fields = pair.length > 1 ? fieldsObject(asArray(pair[1], command), command) : {};
+  return new StreamEntry(id === null ? "" : id, fields);
+}
+
+fn streamEntries(reply: Reply, command: string): StreamEntry[] {
+  const items = asArray(reply, command);
+  const out: StreamEntry[] = [];
+  for (let i = 0; i < items.length; i++) out.push(streamEntry(items[i], command));
+  return out;
+}
+
+fn streamReads(reply: Reply, command: string): StreamRead[] {
+  if (reply.kind === NULL) return [];
+  const items = asArray(reply, command);
+  const out: StreamRead[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const pair = asArray(items[i], command);
+    const stream = pair.length > 0 ? asString(pair[0], command) : null;
+    const entries = pair.length > 1 ? streamEntries(pair[1], command) : [];
+    out.push(new StreamRead(stream === null ? "" : stream, entries));
   }
   return out;
 }
