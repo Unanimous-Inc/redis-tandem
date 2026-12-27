@@ -49,6 +49,9 @@ export class Pool {
   healthChecks: number = 0;
   acquired: number = 0;
   reused: number = 0;
+  dropped: number = 0;
+  waited: number = 0;
+  closedConnections: number = 0;
   closed: boolean = false;
   waiters: any[] = [];
 
@@ -106,12 +109,14 @@ export class Pool {
       const conn: any = this.idle.pop();
       const since: any = this.idleSince.pop();
       if (conn.isClosed()) {
+        this.dropped++;
         this.total--;
         continue;
       }
       if (this.idleTimeout >= 0 && Date.now() - (since as number) > this.idleTimeout) {
         const ok = await this.stillAlive(conn as Connection);
         if (!ok) {
+          this.dropped++;
           this.total--;
           continue;
         }
@@ -125,6 +130,7 @@ export class Pool {
       this.acquired++;
       return c;
     }
+    this.waited++;
     const waited: any = await new Promise((resolve: any, reject: any): void => {
       this.waiters.push({ resolve: resolve, reject: reject });
     });
@@ -138,6 +144,9 @@ export class Pool {
     s.acquired = this.acquired;
     s.reused = this.reused;
     s.opened = this.created;
+    s.closed = this.closedConnections;
+    s.dropped = this.dropped;
+    s.waited = this.waited;
     s.idle = this.idle.length;
     s.size = this.total;
     s.inUse = this.total - this.idle.length;
@@ -148,7 +157,10 @@ export class Pool {
   // straight to a waiter, never touches the idle list.
   release(conn: Connection): void {
     if (this.closed || conn.isClosed()) {
-      conn.close();
+      if (!conn.isClosed()) {
+        conn.close();
+        this.closedConnections++;
+      }
       if (this.total > 0) this.total--;
       this.wakeOne();
       return;
@@ -164,6 +176,7 @@ export class Pool {
       return;
     }
     conn.close();
+    this.closedConnections++;
     if (this.total > 0) this.total--;
   }
 
@@ -198,6 +211,7 @@ export class Pool {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.closedConnections += this.idle.length;
     for (let i = 0; i < this.idle.length; i++) this.idle[i].close();
     this.idle = [];
     this.idleSince = [];
