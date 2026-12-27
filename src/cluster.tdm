@@ -127,6 +127,7 @@ export class ClusterClient {
   nodes: ClusterNode[] = [];
   owners: number[] = [];
   clients: any = {};
+  closed: boolean = false;
 
   constructor(seeds: string[], timeout: number) {
     this.seeds = seeds;
@@ -164,6 +165,9 @@ export class ClusterClient {
   // The client for the node that owns a key's slot, for the full Client
   // surface on that node.
   async clientFor(key: string): Client {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
     const slot = keySlot(key);
     let node: ClusterNode | null = this.nodeForSlot(slot);
     if (node === null) {
@@ -181,6 +185,9 @@ export class ClusterClient {
   // ASK reply sends ASKING and the command to the named node without changing
   // the map.
   async call(args: any[]): Reply {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
     const key = routingKey(args);
     let slot = key === null ? 0 : keySlot(key);
     let target: ClusterNode | null = null;
@@ -236,6 +243,9 @@ export class ClusterClient {
   // Ask a node for the slot map again and rebuild it. Known nodes are asked
   // first, then the seeds.
   async refresh(): void {
+    if (this.closed) {
+      throw new RedisError("the cluster client is closed", "CLOSED", "CLUSTER", false);
+    }
     const targets: ClusterNode[] = [];
     for (let i = 0; i < this.nodes.length; i++) targets.push(this.nodes[i]);
     for (let i = 0; i < this.seeds.length; i++) {
@@ -313,6 +323,16 @@ export class ClusterClient {
     }
     this.nodes = nodes;
     this.owners = owners;
+  }
+
+  close(): void {
+    this.closed = true;
+    const keys = Object.keys(this.clients);
+    for (let i = 0; i < keys.length; i++) {
+      const c: Client = this.clients[keys[i]];
+      c.close();
+    }
+    this.clients = {};
   }
 }
 
