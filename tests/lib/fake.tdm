@@ -1,0 +1,100 @@
+// A stand-in Redis on the same event loop: it listens, accepts one connection,
+// and speaks enough RESP for a case to decide what the client does with what
+// comes back. The client under test never knows the difference; these helpers
+// are the server's side only.
+
+import { utf8Decode, utf8Encode } from "../../src/values.tdm";
+
+export class Wire {
+  fd: number;
+  buf: number[] = [];
+  pos: number = 0;
+
+  constructor(fd: number) {
+    this.fd = fd;
+  }
+
+  private fill(): void {
+    const chunk = net.recvBytes(this.fd, 4096);
+    if (chunk.length === 0) throw new Error("eof");
+    for (let i = 0; i < chunk.length; i++) this.buf.push(chunk[i]);
+  }
+
+  private need(n: number): void {
+    while (this.buf.length - this.pos < n) this.fill();
+  }
+
+  line(): string {
+    while (true) {
+      for (let i = this.pos; i + 1 < this.buf.length; i++) {
+        if (this.buf[i] === 13 && this.buf[i + 1] === 10) {
+          const text = utf8Decode(this.buf.slice(this.pos, i));
+          this.pos = i + 2;
+          return text;
+        }
+      }
+      this.fill();
+    }
+    throw new Error("a line never ended");
+  }
+
+  bytes(n: number): number[] {
+    this.need(n);
+    const out = this.buf.slice(this.pos, this.pos + n);
+    this.pos += n;
+    return out;
+  }
+
+  exact(n: number): number[] {
+    const out = this.bytes(n);
+    this.need(2);
+    this.pos += 2;
+    return out;
+  }
+
+  // One client command, as the arguments it carried.
+  command(): string[] {
+    const head = this.line();
+    if (!head.startsWith("*")) return [head];
+    const n = Number(head.slice(1));
+    const out: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const len = Number(this.line().slice(1));
+      out.push(utf8Decode(this.exact(len)));
+    }
+    return out;
+  }
+
+  send(text: string): void {
+    net.send(this.fd, text);
+  }
+
+  sendBytes(bytes: number[]): void {
+    net.sendBytes(this.fd, bytes);
+  }
+
+  close(): void {
+    net.close(this.fd);
+  }
+}
+
+export class FakeServer {
+  fd: number = -1;
+  port: number = 0;
+
+  constructor() {
+    this.fd = net.listen(0);
+    this.port = net.localPort(this.fd);
+  }
+
+  async accept(): Wire {
+    const conn = net.accept(this.fd);
+    return new Wire(conn);
+  }
+
+  close(): void {
+    if (this.fd < 0) return;
+    net.close(this.fd);
+    this.fd = -1;
+  }
+}

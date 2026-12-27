@@ -24,6 +24,28 @@ export {
 export { bytesOf, utf8Decode, utf8Encode, lengthOf, bytesEqual, describeValue } from "./values.tdm";
 
 export {
+  Connection,
+  ConnectOptions,
+  connect as connectRaw,
+  closedError,
+  commandName } from "./conn.tdm";
+
+export { Client, ScoredMember, ScanPage, Transaction, Subscription, connect } from "./client.tdm";
+
+export { Pool } from "./pool.tdm";
+
+export {
+  asString,
+  asBytes,
+  asNumber,
+  asBoolean,
+  asArray,
+  asStrings,
+  asNumbers,
+  asObject,
+  untyped } from "./reply.tdm";
+
+export {
   Reply,
   Parser,
   encode,
