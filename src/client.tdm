@@ -79,6 +79,14 @@ export interface XGroupReadOptions {
   noack?: boolean;
 }
 
+export interface XClaimOptions {
+  idle?: number;
+  time?: number;
+  retrycount?: number;
+  force?: boolean;
+  justid?: boolean;
+}
+
 // One page of a SCAN: the cursor to ask with next, and the keys this page
 // carried. The cursor is opaque text; "0" is where every scan starts and ends.
 export class ScanPage {
@@ -815,6 +823,50 @@ export class Client {
       out.push(e);
     }
     return out;
+  }
+
+  // Take over pending entries that have been idle for at least `minIdle`
+  // milliseconds. JUSTID answers the ids only instead of the entries.
+  async xclaim(key: string, group: string, consumer: string, minIdle: number, ids: string[], options: XClaimOptions = {}): any[] {
+    const args: any[] = ["XCLAIM", key, group, consumer, String(minIdle)];
+    for (let i = 0; i < ids.length; i++) args.push(ids[i]);
+    if (options.idle !== undefined) {
+      args.push("IDLE");
+      args.push(String(options.idle));
+    }
+    if (options.time !== undefined) {
+      args.push("TIME");
+      args.push(String(options.time));
+    }
+    if (options.retrycount !== undefined) {
+      args.push("RETRYCOUNT");
+      args.push(String(options.retrycount));
+    }
+    if (options.force === true) args.push("FORCE");
+    if (options.justid === true) args.push("JUSTID");
+    const r = await this.conn.call(args as Value[]);
+    if (options.justid === true) {
+      const items = asArray(r, "XCLAIM");
+      const out: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const s = asString(items[i], "XCLAIM");
+        out.push(s === null ? "" : s);
+      }
+      return out;
+    }
+    return streamEntries(r, "XCLAIM");
+  }
+
+  async xgroupCreateConsumer(key: string, group: string, consumer: string): boolean {
+    const r = await this.call(["XGROUP", "CREATECONSUMER", key, group, consumer]);
+    return asNumber(r, "XGROUP") === 1;
+  }
+
+  // Remove a consumer and answer how many pending entries it still held.
+  async xgroupDelConsumer(key: string, group: string, consumer: string): number {
+    const r = await this.call(["XGROUP", "DELCONSUMER", key, group, consumer]);
+    const n = asNumber(r, "XGROUP");
+    return n === null ? 0 : n;
   }
 
   // ---- transactions -------------------------------------------------------
