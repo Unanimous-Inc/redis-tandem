@@ -40,6 +40,9 @@ export {
   XPendingSummary,
   Transaction,
   Subscription,
+  Cache,
+  CacheStats,
+  CacheOptions,
   connect } from "./client.tdm";
 
 export { Pool } from "./pool.tdm";

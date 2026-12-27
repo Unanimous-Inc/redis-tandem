@@ -1,0 +1,46 @@
+// Client-side caching against a real server: a read is served from the local
+// cache until another client changes the key, and the invalidation push evicts
+// it so the next read fetches the new value.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0217:");
+const key = p + "greeting";
+const c = await connect(redisUrl());
+const other = await connect(redisUrl());
+await c.set(key, "one");
+
+const cache = await c.cache();
+const first = await cache.get(key);
+assert(first === "one", "the first read was " + String(first));
+const second = await cache.get(key);
+assert(second === "one", "the cached read was " + String(second));
+assert(cache.stats.hits === 1 && cache.stats.misses === 1, "stats were " + String(cache.stats.hits) + " hits and " + String(cache.stats.misses) + " misses");
+
+await other.set(key, "two");
+let waited = 0;
+while (cache.stats.invalidations === 0 && waited < 2000) {
+  await delay(10);
+  waited += 10;
+}
+assert(cache.stats.invalidations >= 1, "no invalidation arrived in " + String(waited) + " ms");
+const third = await cache.get(key);
+assert(third === "two", "the read after the invalidation was " + String(third));
+assert(cache.stats.misses === 2, "the read after the invalidation was a hit");
+
+await other.del(key);
+waited = 0;
+while (cache.stats.invalidations < 2 && waited < 2000) {
+  await delay(10);
+  waited += 10;
+}
+assert(cache.stats.invalidations >= 2, "no invalidation arrived for the delete in " + String(waited) + " ms");
+const gone = await cache.get(key);
+assert(gone === null, "the deleted key was cached as " + String(gone));
+
+await cache.close();
+await c.del(key);
+c.close();
+other.close();
+println("0217-cache-invalidates-when-another-client-writes ok");

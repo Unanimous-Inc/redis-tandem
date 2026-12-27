@@ -1,0 +1,69 @@
+// With prefixes, only keys that match a prefix are cached; a key outside them
+// is read from the server every time. Prefixes need BCAST, and the client
+// refuses them without it.
+
+import { connect, RedisError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const main = await srv.accept();
+  const listener = await srv.accept();
+
+  let cmd = listener.command();
+  assert(cmd.join(" ") === "HELLO 3", "the listener handshake read " + cmd.join(" "));
+  listener.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  cmd = listener.command();
+  assert(cmd.join(" ") === "CLIENT ID", "the listener id read " + cmd.join(" "));
+  listener.send(":9\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING ON REDIRECT 9 BCAST PREFIX app:", "tracking read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET app:one", "the first read was " + cmd.join(" "));
+  main.send("$1\r\n1\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET other", "the outside read was " + cmd.join(" "));
+  main.send("$1\r\nx\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET other", "the second outside read was " + cmd.join(" "));
+  main.send("$1\r\nx\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING OFF", "the close read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  main.close();
+  listener.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+
+try {
+  await c.cache({ prefixes: ["app:"] });
+  assert(false, "prefixes without bcast were accepted");
+} catch (e) {
+  assert(e is RedisError, "the prefix refusal was " + String(e));
+  assert(e is RedisError ? e.code === "ARGS" : false, "the prefix refusal code was " + (e is RedisError ? e.code : "?"));
+}
+
+const cache = await c.cache({ prefixes: ["app:"], bcast: true });
+assert(await cache.get("app:one") === "1", "the prefixed read was wrong");
+assert(await cache.get("app:one") === "1", "the cached prefixed read was wrong");
+assert(await cache.get("other") === "x", "the outside read was wrong");
+assert(await cache.get("other") === "x", "the second outside read was wrong");
+assert(cache.stats.hits === 1, "hits were " + String(cache.stats.hits));
+assert(cache.stats.misses === 3, "misses were " + String(cache.stats.misses));
+assert(cache.size() === 1, "the cache held " + String(cache.size()) + " keys");
+
+await cache.close();
+c.close();
+srv.close();
+await serving;
+println("0019-cache-prefixes-bound-what-is-cached ok");

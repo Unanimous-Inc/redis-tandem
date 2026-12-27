@@ -1,0 +1,80 @@
+// A flush invalidation (a null payload) clears the whole cache, and a closed
+// cache refuses to serve.
+
+import { connect, RedisError } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const main = await srv.accept();
+  const listener = await srv.accept();
+
+  let cmd = listener.command();
+  assert(cmd.join(" ") === "HELLO 3", "the listener handshake read " + cmd.join(" "));
+  listener.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  cmd = listener.command();
+  assert(cmd.join(" ") === "CLIENT ID", "the listener id read " + cmd.join(" "));
+  listener.send(":7\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING ON REDIRECT 7", "tracking read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET a", "the first read was " + cmd.join(" "));
+  main.send("$1\r\n1\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET b", "the second read was " + cmd.join(" "));
+  main.send("$1\r\n2\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "PING", "the ping was " + cmd.join(" "));
+  listener.send(">2\r\n$10\r\ninvalidate\r\n_\r\n");
+  main.send("+PONG\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "GET a", "the read after the flush was " + cmd.join(" "));
+  main.send("$1\r\n3\r\n");
+
+  cmd = main.command();
+  assert(cmd.join(" ") === "CLIENT TRACKING OFF", "the close read " + cmd.join(" "));
+  main.send("+OK\r\n");
+
+  main.close();
+  listener.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port));
+const cache = await c.cache();
+
+assert(await cache.get("a") === "1", "the first read was wrong");
+assert(await cache.get("b") === "2", "the second read was wrong");
+assert(cache.size() === 2, "the cache held " + String(cache.size()) + " keys");
+
+await c.ping();
+let waited = 0;
+while (cache.stats.invalidations === 0 && waited < 500) {
+  await delay(5);
+  waited += 5;
+}
+assert(cache.stats.invalidations === 1, "the flush invalidation was not counted");
+assert(cache.size() === 0, "the flush left " + String(cache.size()) + " keys");
+
+assert(await cache.get("a") === "3", "the read after the flush was wrong");
+
+await cache.close();
+try {
+  await cache.get("a");
+  assert(false, "a closed cache served a read");
+} catch (e) {
+  assert(e is RedisError, "the closed cache raised " + String(e));
+  assert(e is RedisError ? e.code === "CLOSED" : false, "the closed cache code was " + (e is RedisError ? e.code : "?"));
+}
+
+c.close();
+srv.close();
+await serving;
+println("0018-cache-flush-clears-every-key ok");
