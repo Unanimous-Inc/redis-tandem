@@ -1,0 +1,83 @@
+// The package manifest covers the tree: package.tdm names the package and its
+// source, loki.toon names the entry, the library and test targets list every
+// unit case, every listed source exists and every root is a directory.
+
+fn tdmField(text: string, key: string): string {
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith(key) && t.slice(key.length).trim().startsWith("=")) {
+      let v = t.slice(key.length).trim().slice(1).trim();
+      if (v.startsWith("\"") && v.endsWith("\"") && v.length >= 2) v = v.slice(1, v.length - 1);
+      return v;
+    }
+  }
+  return "";
+}
+
+fn toonField(text: string, key: string): string {
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith(key + ":")) return t.slice(key.length + 1).trim();
+  }
+  return "";
+}
+
+fn toonList(text: string, key: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith(key + "[")) {
+      const close = t.indexOf("]:");
+      if (close < 0) continue;
+      const rest = t.slice(close + 2).trim();
+      for (const part of rest.split(",")) {
+        const item = part.trim();
+        if (item.length > 0) out.push(item);
+      }
+    }
+  }
+  return out;
+}
+
+const pkg = fs.readFileSync("package.tdm");
+assert(tdmField(pkg, "name") === "redis-tandem", "package.tdm names " + tdmField(pkg, "name"));
+const version = tdmField(pkg, "version");
+assert(version !== "" && version.split(".").length === 3, "package.tdm version is " + version);
+assert(tdmField(pkg, "compiler") !== "", "package.tdm declares no compiler");
+assert(tdmField(pkg, "source") === "Unanimous-Inc/redis-tandem", "package.tdm source is " + tdmField(pkg, "source"));
+assert(tdmField(pkg, "loki") === "loki.toon", "package.tdm loki is " + tdmField(pkg, "loki"));
+for (const legacy of ["entry", "deps", "require", "catalog", "targets", "scripts", "profiles", "bin", "links"]) {
+  assert(tdmField(pkg, legacy) === "", "package.tdm still declares " + legacy);
+}
+
+const toon = fs.readFileSync("loki.toon");
+const entry = toonField(toon, "entry");
+assert(entry === "src/main.tdm", "loki.toon entry is " + entry);
+assert(fs.existsSync(entry), "the entry " + entry + " is missing");
+assert(toon.includes("kind: library"), "loki.toon has no library target");
+assert(toon.includes("kind: test"), "loki.toon has no test target");
+
+const roots = toonList(toon, "roots");
+assert(roots.includes("src"), "no target has src as a root");
+assert(roots.includes("tests"), "no target has tests as a root");
+for (const root of roots) {
+  assert(fs.existsSync(root) && fs.statSync(root).isDirectory === true, "the root " + root + " is not a directory");
+}
+
+const sources = toonList(toon, "sources");
+for (const source of sources) {
+  assert(fs.existsSync(source), "loki.toon lists " + source + ", which is missing");
+}
+
+const cases: string[] = [];
+for (const name of fs.readdir("tests/cases")) {
+  if (name.endsWith(".tdm")) cases.push("tests/cases/" + name);
+}
+assert(cases.length > 0, "no unit cases found");
+for (const path of cases) {
+  assert(sources.includes(path), "loki.toon does not list " + path);
+}
+assert(sources.length === cases.length, "loki.toon lists " + String(sources.length) + " sources for " + String(cases.length) + " cases");
+
+assert(toon.includes("tests/run.sh"), "loki.toon has no script running tests/run.sh");
+println("0032-package-manifest-covers-the-tree ok");

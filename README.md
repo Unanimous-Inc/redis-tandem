@@ -1,4 +1,4 @@
-# redis
+# redis-tandem
 
 A Redis client for [Tandem](https://github.com/Unanimous-Inc/tandem), written
 in Tandem and speaking RESP over a socket. No C client, no `hiredis`, nothing
@@ -6,7 +6,7 @@ linked: the frames are written by this package, the bytes go out with
 `net.send`, and the replies are parsed here.
 
 ```tandem
-import { connect } from "redis";
+import { connect } from "redis-tandem";
 
 const c = await connect("redis://127.0.0.1:6379");
 ```
@@ -23,7 +23,7 @@ quietly downgraded because tandem's `net` has no TLS socket.
 Each block below is a snippet from [`examples/tour.tdm`](examples/tour.tdm),
 which CI compiles and runs against a Redis service. (The example files import
 the module by relative path so they compile inside this repository; a program
-with `redis` installed writes the import as `"redis"`.)
+with `redis-tandem` installed writes the import as `"redis-tandem"`.)
 
 ### get and set
 
@@ -315,19 +315,61 @@ retried behind its back.
 The client is in the tree: the RESP codec, the connection, the pool, the
 command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
 discovery and failover, cluster routing and redirects, connection and pool
-stats, scripting, the examples and the integration cases.
+stats, scripting, the package manifest (`package.tdm` and `loki.toon`), the
+examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
 
 ## Use it
 
-redis is a Tandem package: a directory with a `package.tdm` in it.
+redis-tandem is a Tandem package published in the
+[`Unanimous-Inc/packages`](https://github.com/Unanimous-Inc/packages) catalog.
+`package.tdm` holds the metadata and `loki.toon` beside it holds the entry, the
+targets and the scripts:
 
 ```
-name  = "redis"
-entry = "src/main.tdm"
-deps  = []
+# package.tdm
+name     = "redis-tandem"
+version  = "0.1.0"
+compiler = "4.13.0"
+source   = "Unanimous-Inc/redis-tandem"
+loki     = "loki.toon"
+```
+
+```
+entry: src/main.tdm
+deps: []
+targets[2]:
+  - name: lib
+    kind: library
+    roots[1]: src
+  - name: tests
+    kind: test
+    sources[31]: tests/cases/0001-resp-parses-every-type.tdm,...
+    roots[2]: src,tests
+scripts[1]:
+  - name: cases
+    run: "sh tests/run.sh"
+```
+
+```
+loki add redis-tandem
+```
+
+A program with the package installed writes the import as `"redis-tandem"`:
+
+```tandem
+import { connect } from "redis-tandem";
+```
+
+The `lib` target typechecks every file under `src/`, the `tests` target
+compiles one executable per unit case, and the `cases` script runs
+`tests/run.sh`:
+
+```
+loki test                 # the unit cases
+loki script cases         # ./tests/run.sh
 ```
 
 ```
@@ -337,9 +379,15 @@ tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 ## Test it
 
 ```
+loki test                         # the unit cases, one executable each
+loki script cases                 # ./tests/run.sh
 ./tests/run.sh                    # the cases that need no server
 REDIS_HOST=127.0.0.1 ./tests/run.sh integration
 ```
+
+The `0032` case checks the manifest against the tree: `package.tdm` names the
+package, its version, compiler and source, `loki.toon` lists every unit case
+under `tests/cases/`, every listed source exists and every root is a directory.
 
 The integration cases need a live Redis and are skipped without `REDIS_HOST`.
 The sentinel case also needs a sentinel at `REDIS_SENTINEL_PORT` (default
