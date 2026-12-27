@@ -362,6 +362,15 @@ A program with the package installed writes the import as `"redis-tandem"`:
 import { connect } from "redis-tandem";
 ```
 
+The `lib` target typechecks every file under `src/`, the `tests` target
+compiles one executable per unit case, and the `cases` script runs
+`tests/run.sh`:
+
+```
+loki test                 # the unit cases
+loki script cases         # ./tests/run.sh
+```
+
 ```
 tandem run examples/tour.tdm -- redis://127.0.0.1:6379
 ```
