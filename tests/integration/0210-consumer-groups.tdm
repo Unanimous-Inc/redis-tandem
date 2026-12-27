@@ -1,0 +1,54 @@
+// Consumer groups against a real server: create, read new entries, ack,
+// pending summary and range, claim, consumer management, destroy.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0210:");
+const s = p + "jobs";
+const c = await connect(redisUrl());
+await c.del(s);
+
+assert(await c.xgroupCreate(s, "workers", "0", true) === true, "xgroupCreate did not answer OK");
+const id1 = await c.xadd(s, { job: "one" }, { id: "1-0" });
+const id2 = await c.xadd(s, { job: "two" }, { id: "2-0" });
+assert(id1 === "1-0" && id2 === "2-0", "xadd ids were wrong");
+
+const streams: any = {};
+streams[s] = ">";
+const first = await c.xreadgroup("workers", "ada", streams, { count: 1 });
+assert(first.length === 1 && first[0].entries.length === 1 && first[0].entries[0].id === "1-0", "the first group read was wrong");
+const second = await c.xreadgroup("workers", "ada", streams, { count: 10 });
+assert(second.length === 1 && second[0].entries.length === 1 && second[0].entries[0].id === "2-0", "the second group read was wrong");
+
+const pending = await c.xpending(s, "workers");
+assert(pending.count === 2, "xpending counted " + String(pending.count));
+assert(pending.minId === "1-0" && pending.maxId === "2-0", "xpending ids were wrong");
+assert(pending.consumers.length === 1 && pending.consumers[0].name === "ada" && pending.consumers[0].count === 2, "xpending consumers were wrong");
+
+const rows = await c.xpendingRange(s, "workers", "-", "+", 10);
+assert(rows.length === 2, "xpending range answered " + rows.length + " rows");
+assert(rows[0].id === "1-0" && rows[0].consumer === "ada" && rows[0].deliveries === 1, "the first pending row was wrong");
+
+assert(await c.xack(s, "workers", "1-0") === 1, "xack was wrong");
+const afterAck = await c.xpending(s, "workers");
+assert(afterAck.count === 1, "xpending after xack counted " + String(afterAck.count));
+
+// Claim the remaining entry to another consumer.
+const claimed = await c.xclaim(s, "workers", "grace", 0, ["2-0"]);
+assert(claimed.length === 1 && claimed[0].id === "2-0" && claimed[0].fields.job === "two", "xclaim was wrong");
+const afterClaim = await c.xpending(s, "workers");
+assert(afterClaim.consumers.length === 1 && afterClaim.consumers[0].name === "grace", "the claim did not move the entry");
+
+// JUSTID answers the ids only.
+const ids = await c.xclaim(s, "workers", "ada", 0, ["2-0"], { justid: true });
+assert(ids.length === 1 && ids[0] === "2-0", "xclaim JUSTID was wrong");
+
+// A consumer with no pending entries can be created and removed.
+assert(await c.xgroupCreateConsumer(s, "workers", "linus") === true, "xgroupCreateConsumer was wrong");
+assert(await c.xgroupDelConsumer(s, "workers", "linus") === 0, "xgroupDelConsumer answered a non-zero count");
+
+assert(await c.xgroupDestroy(s, "workers") === true, "xgroupDestroy was wrong");
+await c.del(s);
+c.close();
+println("0210-consumer-groups ok");
