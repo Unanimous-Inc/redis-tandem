@@ -12,7 +12,7 @@
 //     c.close();
 
 import { Connection, ConnectOptions, connect as connectConnection } from "./conn.tdm";
-import { Reply, NULL } from "./resp.tdm";
+import { Reply, NULL, PUSH } from "./resp.tdm";
 import { RedisError, RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
@@ -942,6 +942,47 @@ export class Client {
     return sub;
   }
 
+  // ---- client-side caching ------------------------------------------------
+
+  // Open a cache backed by Redis tracking: a second connection receives the
+  // invalidation pushes, and this connection is told to redirect them to it.
+  // `get` answers from the local map until an invalidation evicts the key.
+  async cache(options: CacheOptions = {}): Cache {
+    const o: ConnectOptions = {};
+    if (this.options.host !== undefined) o.host = this.options.host;
+    if (this.options.port !== undefined) o.port = this.options.port;
+    if (this.options.username !== undefined) o.username = this.options.username;
+    if (this.options.password !== undefined) o.password = this.options.password;
+    if (this.options.db !== undefined) o.db = this.options.db;
+    if (this.options.timeout !== undefined) o.timeout = this.options.timeout;
+    o.protocol = 3;
+    const listener = await connectConnection(o);
+    listener.capturePush = true;
+    try {
+      const idReply = await listener.call(["CLIENT", "ID"]);
+      const id = asNumber(idReply, "CLIENT");
+      const args: any[] = ["CLIENT", "TRACKING", "ON", "REDIRECT", String(id === null ? 0 : id)];
+      if (options.bcast === true) args.push("BCAST");
+      if (options.optin === true) args.push("OPTIN");
+      if (options.optout === true) args.push("OPTOUT");
+      if (options.noloop === true) args.push("NOLOOP");
+      if (options.prefixes !== undefined) {
+        for (let i = 0; i < options.prefixes.length; i++) {
+          args.push("PREFIX");
+          args.push(options.prefixes[i]);
+        }
+      }
+      const r = await this.call(args);
+      asString(r, "CLIENT");
+      const cache = new Cache(this, listener);
+      cache.start();
+      return cache;
+    } catch (e) {
+      listener.close();
+      throw e;
+    }
+  }
+
   // ---- scripting ----------------------------------------------------------
 
   // Run a Lua script server-side. Keys go in KEYS and arguments in ARGV, so
@@ -1323,18 +1364,31 @@ export class CacheStats {
   invalidations: number = 0;
 }
 
-// A local map of key to value that reads through to the client on a miss.
+// A local map of key to value that reads through to the client on a miss and
+// drops a key when Redis sends an invalidation push for it.
 export class Cache {
   client: Client;
+  listener: Connection;
   entries: any = {};
   stats: CacheStats = new CacheStats();
+  closed: boolean = false;
 
-  constructor(client: Client) {
+  constructor(client: Client, listener: Connection) {
     this.client = client;
+    this.listener = listener;
+  }
+
+  // Start the listener loop that reads invalidation pushes.
+  start(): void {
+    this.listener.timeout = 0;
+    this.listen();
   }
 
   // The cached value, or a read through the client.
   async get(key: string): string | null {
+    if (this.closed) {
+      throw new RedisError("the cache is closed", "CLOSED", "GET", false);
+    }
     if (this.entries[key] !== undefined) {
       this.stats.hits++;
       return this.entries[key];
@@ -1358,5 +1412,48 @@ export class Cache {
   // How many keys the cache holds.
   size(): number {
     return Object.keys(this.entries).length;
+  }
+
+  // Stop listening and turn tracking off on the client's connection.
+  async close(): void {
+    this.closed = true;
+    try {
+      await this.client.call(["CLIENT", "TRACKING", "OFF"]);
+    } catch (e) {
+      this.closed = true;
+    }
+    this.listener.close();
+  }
+
+  private async listen(): void {
+    while (!this.closed && !this.listener.isClosed()) {
+      try {
+        const r = await this.listener.readReply("", false);
+        this.handlePush(r);
+      } catch (e) {
+        this.closed = true;
+        return;
+      }
+    }
+  }
+
+  private handlePush(r: Reply): void {
+    if (r.kind !== PUSH) return;
+    const items = asArray(r, "");
+    if (items.length === 0) return;
+    const kind = asString(items[0], "");
+    if (kind !== "invalidate") return;
+    this.stats.invalidations++;
+    if (items.length < 2) return;
+    const payload = items[1];
+    if (payload.kind === NULL) {
+      this.entries = {};
+      return;
+    }
+    const keys = asArray(payload, "");
+    for (let i = 0; i < keys.length; i++) {
+      const k = asString(keys[i], "");
+      if (k !== null) delete this.entries[k];
+    }
   }
 }
