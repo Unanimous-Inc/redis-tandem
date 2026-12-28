@@ -542,6 +542,21 @@ export class Client {
     return listPop(await this.blockingCall(args, blockMs(timeout)), "BRPOP");
   }
 
+  // Move one element from the head or tail of `source` to the head or tail of
+  // `destination`: "LEFT" or "RIGHT" for each end. Answers the moved element,
+  // or null when the source list was empty.
+  async lmove(source: string, destination: string, from: string = "RIGHT", to: string = "LEFT"): string | null {
+    const r = await this.conn.call(["LMOVE", source, destination, from, to] as Value[]);
+    return asString(r, "LMOVE");
+  }
+
+  // BLMOVE: the same, waiting `timeout` seconds for `source` to have an
+  // element (0 waits forever). Answers null when the wait ran out.
+  async blmove(source: string, destination: string, from: string = "RIGHT", to: string = "LEFT", timeout: number = 0): string | null {
+    const args: any[] = ["BLMOVE", source, destination, from, to, String(timeout)];
+    return asString(await this.blockingCall(args, blockMs(timeout)), "BLMOVE");
+  }
+
   // ---- sets ---------------------------------------------------------------
 
   async sadd(key: string, ...members: Value[]): number {
