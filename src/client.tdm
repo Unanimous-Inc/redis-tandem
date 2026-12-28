@@ -1123,16 +1123,18 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
       const pair = asArray(items[i], command);
       const m = pair.length > 0 ? asString(pair[0], command) : null;
       const s = pair.length > 1 ? asString(pair[1], command) : null;
-      out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+      out.push(scoredMember(m, s));
     }
     return out;
   }
   for (let i = 0; i + 1 < items.length; i += 2) {
-    const m = asString(items[i], command);
-    const s = asString(items[i + 1], command);
-    out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+    out.push(scoredMember(asString(items[i], command), asString(items[i + 1], command)));
   }
   return out;
+}
+
+fn scoredMember(member: string | null, score: string | null): ScoredMember {
+  return new ScoredMember(member === null ? "" : member, score === null ? 0 : Number(score));
 }
 
 // One entry of a stream: its id and the field/value pairs it carries.
