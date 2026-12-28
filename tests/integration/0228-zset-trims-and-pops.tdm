@@ -1,0 +1,59 @@
+// Sorted-set housekeeping against the real server: ZMSCORE, ZREVRANGEBYSCORE,
+// the two range removals and the two pops.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0228:");
+const z = p + "z";
+const c1 = await connect(redisUrl());
+await c1.del(z);
+
+await c1.zadd(z, 1, "a");
+await c1.zadd(z, 2, "b");
+await c1.zadd(z, 3, "c");
+await c1.zadd(z, 4, "d");
+
+// ZMSCORE answers one score per member asked for, null for a member not there.
+const scores = await c1.zmscore(z, ["a", "nope", "d"]);
+assert(scores.length === 3, "zmscore answered " + String(scores.length) + " scores");
+assert(scores[0] === 1, "the first score was " + String(scores[0]));
+assert(scores[1] === null, "the missing member scored " + String(scores[1]));
+assert(scores[2] === 4, "the third score was " + String(scores[2]));
+
+// ZREVRANGEBYSCORE walks the range highest score first.
+const rev = await c1.zrevrangebyscore(z, "3", "2", true);
+assert(rev.length === 2, "zrevrangebyscore answered " + String(rev.length) + " members");
+assert(rev[0].member === "c" && rev[0].score === 3, "the top member was " + rev[0].member + " " + String(rev[0].score));
+assert(rev[1].member === "b" && rev[1].score === 2, "the second member was " + rev[1].member + " " + String(rev[1].score));
+const plain = await c1.zrevrangebyscore(z, "+inf", "-inf");
+assert(plain.length === 4 && plain[0] === "d" && plain[3] === "a", "zrevrangebyscore without scores was " + plain.join(","));
+
+// ZREMRANGEBYRANK drops by rank, ZREMRANGEBYSCORE by score.
+assert(await c1.zremrangebyrank(z, 0, 0) === 1, "zremrangebyrank did not drop the lowest member");
+assert(await c1.zcard(z) === 3, "three members should be left after the rank removal");
+assert(await c1.zremrangebyscore(z, "(2", "3") === 1, "zremrangebyscore did not drop the member at 3");
+assert(await c1.zcard(z) === 2, "two members should be left after the score removal");
+
+// ZPOPMAX and ZPOPMIN hand back the members they removed, with their scores.
+const top = await c1.zpopmax(z);
+assert(top.length === 1 && top[0].member === "d" && top[0].score === 4, "zpopmax popped " + top[0].member + " " + String(top[0].score));
+const bottom = await c1.zpopmin(z);
+assert(bottom.length === 1 && bottom[0].member === "b" && bottom[0].score === 2, "zpopmin popped " + bottom[0].member + " " + String(bottom[0].score));
+assert(await c1.zcard(z) === 0, "the set should be empty after popping both ends");
+
+await c1.zadd(z, 1, "x");
+await c1.zadd(z, 2, "y");
+await c1.zadd(z, 3, "w");
+const two = await c1.zpopmax(z, 2);
+assert(two.length === 2, "zpopmax with a count answered " + String(two.length) + " members");
+assert(two[0].member === "w" && two[0].score === 3, "the first popped member was " + two[0].member + " " + String(two[0].score));
+assert(two[1].member === "y" && two[1].score === 2, "the second popped member was " + two[1].member + " " + String(two[1].score));
+assert(await c1.zcard(z) === 1, "one member should be left after popping two");
+const empty = await c1.zpopmin(z);
+assert(empty.length === 1 && empty[0].member === "x", "zpopmin popped " + empty[0].member + " " + String(empty[0].score));
+assert((await c1.zpopmin(z)).length === 0, "zpopmin on an empty set answered members");
+
+await c1.del(z);
+c1.close();
+println("0228-zset-trims-and-pops ok");
