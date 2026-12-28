@@ -345,7 +345,7 @@ survived it.
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
-| scanning | `scan`, `scanAll` |
+| scanning | `scan`, `scanAll`, `hscan`, `hscanAll`, `sscan`, `sscanAll`, `zscan`, `zscanAll` |
 | transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `psubscribe`, `sub.unsubscribe`, `sub.psubscribe`, `sub.punsubscribe`, `sub.close` |
 | client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
@@ -383,11 +383,12 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface (including blocking list pops and moves), SCAN, transactions,
-pub/sub (including pattern subscriptions), client-side caching, sentinel
-discovery and failover, cluster routing and redirects, connection and pool
-stats, RESP3 reply shapes, scripting, the package manifest (`package.tdm` and
-`loki.toon`), the examples and the integration cases.
+command surface (including blocking list pops and moves), SCAN and the
+collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub (including pattern
+subscriptions), client-side caching, sentinel discovery and failover, cluster
+routing and redirects, connection and pool stats, RESP3 reply shapes, scripting,
+the package manifest (`package.tdm` and `loki.toon`), the examples and the
+integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
