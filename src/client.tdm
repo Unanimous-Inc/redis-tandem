@@ -265,6 +265,13 @@ export class Client {
     return asString(r, "FLUSHALL") === "OK";
   }
 
+  // The server parameters whose name matches a glob pattern, as an object of
+  // parameter to value: `configGet("*maxmemory*")`.
+  async configGet(pattern: string): any {
+    const r = await this.call(["CONFIG", "GET", pattern]);
+    return asObject(r, "CONFIG GET");
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
