@@ -1,0 +1,62 @@
+// Blocking list commands against a real server: LMOVE/BLMOVE, LMPOP/BLMPOP,
+// BLPOP/BRPOP, a pop that waits for another connection's push, and a wait that
+// outlives the client's read timeout because the deadline covers the block.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0224:");
+const a = p + "a";
+const b = p + "b";
+const wait = p + "wait";
+const c = await connect(redisUrl());
+await c.del(a, b, wait);
+
+// LMOVE and LMPOP.
+await c.rpush(a, "one", "two", "three");
+const moved = await c.lmove(a, b, "RIGHT", "LEFT");
+assert(moved === "three", "lmove answered " + String(moved));
+const inB = await c.lrange(b, 0, -1);
+assert(inB.length === 1 && inB[0] === "three", "the moved element did not land in the destination: " + inB.join(","));
+const popped = await c.lmpop([a], "LEFT");
+assert(popped !== null && popped.key === a && popped.values[0] === "one", "lmpop answered " + String(popped));
+assert(await c.llen(a) === 1, "lmpop left the wrong number of elements");
+const many = await c.lmpop([a, b], "LEFT", 5);
+assert(many !== null && many.key === a && many.values.length === 1, "lmpop with count took " + (many === null ? "none" : String(many.values.length)));
+assert(await c.llen(a) === 0, "lmpop left the source list with elements");
+
+// BLPOP on a list that already has an element.
+await c.rpush(a, "first", "second");
+const immediate = await c.blpop([a], 1);
+assert(immediate !== null && immediate.key === a && immediate.values[0] === "first", "blpop answered " + String(immediate));
+const tail = await c.brpop([a], 1);
+assert(tail !== null && tail.values[0] === "second", "brpop answered " + String(tail));
+
+// A wait that times out answers null.
+const none = await c.blpop([a], 1);
+assert(none === null, "blpop on an empty list answered " + String(none));
+
+// BLMOVE and BLMPOP on a list that already has elements.
+await c.rpush(a, "x", "y");
+const blm = await c.blmove(a, b, "LEFT", "RIGHT", 1);
+assert(blm === "x", "blmove answered " + String(blm));
+await c.rpush(a, "p", "q");
+const blm2 = await c.blmpop([a, b], "RIGHT", 1, 2);
+assert(blm2 !== null && blm2.key === a && blm2.values.length === 2, "blmpop took " + (blm2 === null ? "none" : String(blm2.values.length)));
+assert(blm2.values[0] === "q" && blm2.values[1] === "p", "blmpop took " + blm2.values.join(","));
+
+// A client with a 500 ms read timeout waits through a 1 second block: another
+// connection pushes after 700 ms.
+const short = await connect(redisUrl(), 500);
+const pusher = (async (): void => {
+  await delay(700);
+  await c.rpush(wait, "late");
+})();
+const blocked = await short.blpop([wait], 1);
+assert(blocked !== null && blocked.values[0] === "late", "the blocked pop did not get the late push: " + String(blocked));
+await pusher;
+
+await c.del(a, b, wait);
+short.close();
+c.close();
+println("0224-blocking-list-commands ok");
