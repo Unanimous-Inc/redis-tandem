@@ -524,6 +524,24 @@ export class Client {
     return asString(r, "LTRIM") === "OK";
   }
 
+  // BLPOP: pop the head of the first of `keys` that has an element, waiting
+  // `timeout` seconds for one to arrive (0 waits forever). Answers null when
+  // the wait ran out with nothing to pop. The read deadline covers the wait.
+  async blpop(keys: string[], timeout: number = 0): ListPop | null {
+    const args: any[] = ["BLPOP"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    args.push(String(timeout));
+    return listPop(await this.blockingCall(args, blockMs(timeout)), "BLPOP");
+  }
+
+  // BRPOP: the same, popping the tail.
+  async brpop(keys: string[], timeout: number = 0): ListPop | null {
+    const args: any[] = ["BRPOP"];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    args.push(String(timeout));
+    return listPop(await this.blockingCall(args, blockMs(timeout)), "BRPOP");
+  }
+
   // ---- sets ---------------------------------------------------------------
 
   async sadd(key: string, ...members: Value[]): number {
@@ -1130,6 +1148,48 @@ export class ScoredMember {
     this.member = member;
     this.score = score;
   }
+}
+
+// What a blocking pop answered: the key it popped from and the values it took
+// (one for BLPOP/BRPOP, up to `count` for LMPOP/BLMPOP).
+export class ListPop {
+  key: string = "";
+  values: string[] = [];
+
+  constructor(key: string = "", values: string[] = []) {
+    this.key = key;
+    this.values = values;
+  }
+}
+
+// A wait in seconds as the milliseconds the read deadline needs: zero waits
+// forever.
+fn blockMs(seconds: number): number {
+  if (seconds <= 0) return 0;
+  return Math.ceil(seconds * 1000);
+}
+
+// A BLPOP/BRPOP/LMPOP/BLMPOP reply: null on a timeout, or the key and the
+// values popped. BLPOP answers [key, value]; LMPOP answers [key, [values]].
+fn listPop(reply: Reply, command: string): ListPop | null {
+  if (reply.kind === NULL) return null;
+  const pair = asArray(reply, command);
+  if (pair.length === 0) return null;
+  const key = asString(pair[0], command);
+  const values: string[] = [];
+  if (pair.length > 1) {
+    if (pair[1].kind === ARRAY) {
+      const list = asArray(pair[1], command);
+      for (let i = 0; i < list.length; i++) {
+        const v = asString(list[i], command);
+        if (v !== null) values.push(v);
+      }
+    } else {
+      const v = asString(pair[1], command);
+      if (v !== null) values.push(v);
+    }
+  }
+  return new ListPop(key === null ? "" : key, values);
 }
 
 fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
