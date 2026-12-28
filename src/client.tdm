@@ -718,7 +718,9 @@ export class Client {
     const names = Object.keys(streams);
     for (let i = 0; i < names.length; i++) args.push(names[i]);
     for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
-    const r = await this.conn.call(args as Value[]);
+    const r = options.block !== undefined && options.block > 0
+      ? await this.blockingCall(args, options.block)
+      : await this.conn.call(args as Value[]);
     return streamReads(r, "XREAD");
   }
 
@@ -788,7 +790,9 @@ export class Client {
     const names = Object.keys(streams);
     for (let i = 0; i < names.length; i++) args.push(names[i]);
     for (let i = 0; i < names.length; i++) args.push(String(streams[names[i]]));
-    const r = await this.conn.call(args as Value[]);
+    const r = options.block !== undefined && options.block > 0
+      ? await this.blockingCall(args, options.block)
+      : await this.conn.call(args as Value[]);
     return streamReads(r, "XREADGROUP");
   }
 
