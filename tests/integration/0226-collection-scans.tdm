@@ -1,0 +1,55 @@
+// HSCAN, SSCAN and ZSCAN against the real server: pages walk a collection with
+// MATCH and COUNT, and the *All walks count each element once.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0226:");
+const h = p + "hash";
+const s = p + "set";
+const z = p + "zset";
+const c = await connect(redisUrl());
+await c.del(h, s, z);
+
+for (let i = 0; i < 120; i++) {
+  await c.hset(h, "field:" + String(i), String(i));
+  await c.sadd(s, "member:" + String(i));
+  await c.zadd(z, i, "member:" + String(i));
+}
+
+// One page of each collection scan carries a cursor; the *All walks see all.
+const hpage = await c.hscan(h, "0", { count: 10 });
+assert(hpage.cursor.length > 0, "the HSCAN page carried no cursor");
+assert(hpage.entries.length > 0, "the HSCAN page carried no fields");
+
+const hfields = await c.hscanAll(h, { count: 10 });
+assert(hfields.length === 120, "hscanAll answered " + String(hfields.length) + " fields");
+const matched = await c.hscanAll(h, { match: "field:1?", count: 100 });
+assert(matched.length === 10, "hscanAll with MATCH answered " + String(matched.length) + " fields");
+
+const smembers = await c.sscanAll(s, { count: 10 });
+assert(smembers.length === 120, "sscanAll answered " + String(smembers.length) + " members");
+const smatch = await c.sscanAll(s, { match: "member:5?", count: 100 });
+assert(smatch.length === 10, "sscanAll with MATCH answered " + String(smatch.length) + " members");
+
+const zmembers = await c.zscanAll(z, { count: 10 });
+assert(zmembers.length === 120, "zscanAll answered " + String(zmembers.length) + " members");
+let total = 0;
+for (let i = 0; i < zmembers.length; i++) total += zmembers[i].score;
+assert(total === 7140, "the walked scores summed to " + String(total));
+const zpage = await c.zscan(z, "0", { count: 10 });
+assert(zpage.members.length > 0 && zpage.members[0].member.startsWith("member:"), "the ZSCAN page was " + String(zpage.members.length) + " members");
+const zmatch = await c.zscanAll(z, { match: "member:99", count: 100 });
+assert(zmatch.length === 1 && zmatch[0].score === 99, "zscanAll with MATCH answered " + String(zmatch.length));
+
+// A missing collection scans to nothing.
+const none = await c.hscanAll(p + "missing");
+assert(none.length === 0, "hscanAll on a missing hash answered " + String(none.length) + " fields");
+const noneSet = await c.sscanAll(p + "missing");
+assert(noneSet.length === 0, "sscanAll on a missing set answered " + String(noneSet.length) + " members");
+const noneZ = await c.zscanAll(p + "missing");
+assert(noneZ.length === 0, "zscanAll on a missing zset answered " + String(noneZ.length) + " members");
+
+await c.del(h, s, z);
+c.close();
+println("0226-collection-scans ok");
