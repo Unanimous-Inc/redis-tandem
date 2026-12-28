@@ -1248,6 +1248,41 @@ export class Client {
     }
     return out;
   }
+
+  // One page of an SSCAN: the members this page carried and the cursor to ask
+  // with next.
+  async sscan(key: string, cursor: string = "0", options: CollectionScanOptions = {}): ScanPage {
+    const r = await this.conn.call(collectionScanArgs("SSCAN", key, cursor, options) as Value[]);
+    const page = new ScanPage();
+    const parts = scanParts(r, "SSCAN");
+    page.cursor = parts.cursor;
+    for (let i = 0; i < parts.body.length; i++) {
+      const m = asString(parts.body[i], "SSCAN");
+      if (m !== null) page.keys.push(m);
+    }
+    return page;
+  }
+
+  // Every member of a set, each once.
+  async sscanAll(key: string, options: CollectionScanOptions = {}): string[] {
+    const seen = new Map();
+    const out: string[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.sscan(key, cursor, options);
+      for (let i = 0; i < page.keys.length; i++) {
+        const m = page.keys[i];
+        if (!seen.has(m)) {
+          seen.set(m, true);
+          out.push(m);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
 }
 
 // The MATCH and COUNT options every collection scan shares.
