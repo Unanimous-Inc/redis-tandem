@@ -794,6 +794,22 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // Drop the members between two ranks (0 is the lowest score, -1 the highest);
+  // `zremrangebyrank(key, 0, -1)` clears the set. Answers how many went.
+  async zremrangebyrank(key: string, start: number, stop: number): number {
+    const r = await this.call(["ZREMRANGEBYRANK", key, String(start), String(stop)]);
+    const n = asNumber(r, "ZREMRANGEBYRANK");
+    return n === null ? 0 : n;
+  }
+
+  // Drop the members whose score falls between `min` and `max`, both inclusive
+  // unless parenthesised ("(1" excludes 1, as in zrangebyscore).
+  async zremrangebyscore(key: string, min: string, max: string): number {
+    const r = await this.call(["ZREMRANGEBYSCORE", key, min, max]);
+    const n = asNumber(r, "ZREMRANGEBYSCORE");
+    return n === null ? 0 : n;
+  }
+
   // ---- streams ------------------------------------------------------------
 
   // Append an entry to a stream. The id defaults to `*`, which lets the server
