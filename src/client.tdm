@@ -232,6 +232,13 @@ export class Client {
     return fillInfo(asString(r, "INFO"));
   }
 
+  // How many keys the selected database holds.
+  async dbsize(): number {
+    const r = await this.call(["DBSIZE"]);
+    const n = asNumber(r, "DBSIZE");
+    return n === null ? 0 : n;
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
