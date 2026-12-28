@@ -1200,8 +1200,18 @@ fn streamEntries(reply: Reply, command: string): StreamEntry[] {
 
 fn streamReads(reply: Reply, command: string): StreamRead[] {
   if (reply.kind === NULL) return [];
-  const items = asArray(reply, command);
   const out: StreamRead[] = [];
+  // RESP3 sends a map of stream name to entries, flattened as key, value pairs;
+  // RESP2 sends one [stream, entries] pair per stream.
+  if (reply.kind === MAP) {
+    for (let i = 0; i + 1 < reply.items.length; i += 2) {
+      const stream = asString(reply.items[i], command);
+      const entries = streamEntries(reply.items[i + 1], command);
+      out.push(new StreamRead(stream === null ? "" : stream, entries));
+    }
+    return out;
+  }
+  const items = asArray(reply, command);
   for (let i = 0; i < items.length; i++) {
     const pair = asArray(items[i], command);
     const stream = pair.length > 0 ? asString(pair[0], command) : null;
