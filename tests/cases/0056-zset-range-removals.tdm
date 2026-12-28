@@ -1,0 +1,41 @@
+// ZREMRANGEBYRANK and ZREMRANGEBYSCORE write the range the caller asked for
+// (scores passed through as written, parentheses and infinities included) and
+// answer how many members went.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "ZREMRANGEBYRANK zs 0 -1", "the server read " + cmd.join(" "));
+  peer.send(":4\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZREMRANGEBYSCORE zs (1 2.5", "the server read " + cmd.join(" "));
+  peer.send(":2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZREMRANGEBYSCORE zs -inf +inf", "the server read " + cmd.join(" "));
+  peer.send(":0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const byRank = await c.zremrangebyrank("zs", 0, -1);
+assert(byRank === 4, "zremrangebyrank answered " + String(byRank));
+
+const byScore = await c.zremrangebyscore("zs", "(1", "2.5");
+assert(byScore === 2, "zremrangebyscore answered " + String(byScore));
+
+const none = await c.zremrangebyscore("zs", "-inf", "+inf");
+assert(none === 0, "an emptied set answered " + String(none));
+
+c.close();
+srv.close();
+await serving;
+println("0056-zset-range-removals ok");
