@@ -81,6 +81,20 @@ const sub3 = await c3.subscribe(["news3"], (channel: string, message: string): v
 await c3.publish("news3", "hello3");
 await delay(50);
 sub3.close();
+
+// the same operations on RESP3: sorted-set scores arrive as pairs, streams as a map
+await c3.zadd("tour:zs", 1, "a");
+await c3.zadd("tour:zs", 2, "b");
+for (const m of await c3.zrange("tour:zs", 0, -1, true)) {
+  println(m.member, m.score);
+}
+await c3.xadd("tour:st", { f: "v" }, { id: "1-0" });
+const tourStreams: any = {};
+tourStreams["tour:st"] = "0";
+for (const r of await c3.xread(tourStreams)) {
+  println(r.stream, r.entries[0].fields.f);
+}
+await c3.del("tour:zs", "tour:st");
 c3.close();
 
 // pattern subscription: a pattern matches a channel
