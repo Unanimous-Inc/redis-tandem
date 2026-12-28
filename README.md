@@ -352,6 +352,28 @@ println(await c.eval("return ARGV[1]", [], ["hi"]));   // hi
 Keys go in `KEYS` and arguments in `ARGV`; `evalsha(sha, keys, args)` runs a
 script the server already has, and `scriptLoad(script)` answers its sha.
 
+### the server
+
+```tandem
+const version = await c.info("server");
+println("redis", version.redis_version);
+println("keys", await c.dbsize());
+println("server time", (await c.time()).millis());
+println("maxmemory", (await c.configGet("maxmemory")).maxmemory);
+```
+
+`info(section?)` answers the fields of one INFO section (or of every section
+when none is named) as an object of field to text value, the `# Section`
+headers and blank lines skipped and a value keeping any colon it holds.
+`dbsize()` answers how many keys the selected database holds, and `time()`
+answers the server's clock as a `ServerTime` (`seconds` and `microseconds`
+since the epoch, and `millis()`). `configGet(pattern)` answers the server
+parameters matching a glob pattern as an object, and
+`configSet(parameter, value)` answers whether the server took the change.
+`flushdb(asynchronous?)` empties the selected database and
+`flushall(asynchronous?)` every database on the server; both answer `true` on
+`OK`, and `asynchronous` frees the keys on a background thread.
+
 ### errors
 
 ```tandem
@@ -388,6 +410,7 @@ survived it.
 | sentinel | `connectSentinel(sentinels, masterName, timeout?)`, `s.client`, `s.master`, `s.refresh()`, `s.follow(handler?)`, `s.close()` |
 | cluster | `connectCluster(seeds, timeout?)`, `cc.cmd(...args)`, `cc.call(args)`, `cc.clientFor(key)`, `cc.slotOf(key)`, `cc.nodes`, `cc.refresh()`, `cc.close()`, `keySlot`, `hashTag`, `crc16` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
+| the server | `ping`, `echo`, `info`, `dbsize`, `time`, `configGet`, `configSet`, `flushdb`, `flushall` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
 | stats | `c.stats()` (`commands`, `replies`, `errors`, `pushes`, `bytesSent`, `bytesReceived`, `timeouts`), `pool.stats()` (`acquired`, `reused`, `opened`, `closed`, `dropped`, `waited`, `inUse`, `idle`, `size`) |
@@ -422,7 +445,7 @@ The client is in the tree: the RESP codec, the connection, the pool, the
 command surface (including the set algebra, sorted-set trims and pops, and blocking list pops and moves),
 SCAN and the collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub
 (including pattern subscriptions), client-side caching, sentinel discovery and
-failover, cluster routing and redirects, connection and pool stats, RESP3 reply
+failover, cluster routing and redirects, connection and pool stats, the server surface (INFO, TIME, DBSIZE, CONFIG, FLUSHDB and FLUSHALL), RESP3 reply
 shapes, scripting, the package manifest (`package.tdm` and `loki.toon`), the
 examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;

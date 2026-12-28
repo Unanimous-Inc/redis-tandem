@@ -1,0 +1,39 @@
+// INFO is read as fields: the "# Section" headers and blank lines are skipped,
+// a value keeps any colon it holds, and the section asked for is the one the
+// server is told to send.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "INFO", "the server read " + cmd.join(" "));
+  peer.send("$82\r\n# Server\r\nredis_version:8.12.2\r\nos:Linux 6.1\r\n\r\n# Keyspace\r\ndb0:keys=2,expires=0\r\n\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "INFO memory", "the server read " + cmd.join(" "));
+  peer.send("$43\r\nused_memory:1024\r\nused_memory_human:1.00K\r\n\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const all = await c.info();
+assert(all.redis_version === "8.12.2", "the server version was " + String(all.redis_version));
+assert(all.os === "Linux 6.1", "the operating system was " + String(all.os));
+assert(all.db0 === "keys=2,expires=0", "the keyspace line was " + String(all.db0));
+assert(all["# Server"] === undefined, "a section header was read as a field");
+
+const memory = await c.info("memory");
+assert(memory.used_memory === "1024", "used_memory was " + String(memory.used_memory));
+assert(memory.used_memory_human === "1.00K", "used_memory_human was " + String(memory.used_memory_human));
+assert(memory.redis_version === undefined, "a field from another section leaked in");
+
+c.close();
+srv.close();
+await serving;
+println("0059-info-fields ok");

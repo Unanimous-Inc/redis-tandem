@@ -222,6 +222,62 @@ export class Client {
     return s === null ? "" : s;
   }
 
+  // The fields of one INFO section (or of every section when none is named)
+  // as an object: {"redis_version": "8.12.2", ...}. INFO text is "key:value"
+  // lines under "# Section" headers and the values stay text.
+  async info(section: string = ""): any {
+    const args: any[] = ["INFO"];
+    if (section !== "") args.push(section);
+    const r = await this.conn.call(args as Value[]);
+    return fillInfo(asString(r, "INFO"));
+  }
+
+  // How many keys the selected database holds.
+  async dbsize(): number {
+    const r = await this.call(["DBSIZE"]);
+    const n = asNumber(r, "DBSIZE");
+    return n === null ? 0 : n;
+  }
+
+  // The server's own clock, which is the one that stamps the keys it expires.
+  async time(): ServerTime {
+    const r = await this.call(["TIME"]);
+    const items = asArray(r, "TIME");
+    const secs = items.length > 0 ? asString(items[0], "TIME") : null;
+    const micros = items.length > 1 ? asString(items[1], "TIME") : null;
+    return new ServerTime(Number(secs === null ? "0" : secs), Number(micros === null ? "0" : micros));
+  }
+
+  // Empty the selected database. With `asynchronous` the keys are freed on a
+  // background thread and the reply comes back at once.
+  async flushdb(asynchronous: boolean = false): boolean {
+    const args: any[] = ["FLUSHDB"];
+    if (asynchronous) args.push("ASYNC");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "FLUSHDB") === "OK";
+  }
+
+  // Empty every database on the server.
+  async flushall(asynchronous: boolean = false): boolean {
+    const args: any[] = ["FLUSHALL"];
+    if (asynchronous) args.push("ASYNC");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "FLUSHALL") === "OK";
+  }
+
+  // The server parameters whose name matches a glob pattern, as an object of
+  // parameter to value: `configGet("*maxmemory*")`.
+  async configGet(pattern: string): any {
+    const r = await this.call(["CONFIG", "GET", pattern]);
+    return asObject(r, "CONFIG GET");
+  }
+
+  // Change one server parameter; the server accepts or refuses it at once.
+  async configSet(parameter: string, value: string): boolean {
+    const r = await this.call(["CONFIG", "SET", parameter, value]);
+    return asString(r, "CONFIG SET") === "OK";
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
@@ -1560,6 +1616,40 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
 
 fn scoredMember(member: string | null, score: string | null): ScoredMember {
   return new ScoredMember(member === null ? "" : member, score === null ? 0 : Number(score));
+}
+
+// The "key:value" lines of an INFO reply as an object, the "# Section"
+// headers and blank lines skipped, the value keeping any colon it holds.
+fn fillInfo(text: string | null): any {
+  const out: any = {};
+  if (text === null) return out;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (line.endsWith("\r")) line = line.slice(0, line.length - 1);
+    if (line === "" || line.startsWith("#")) continue;
+    const at = line.indexOf(":");
+    if (at <= 0) continue;
+    out[line.slice(0, at)] = line.slice(at + 1);
+  }
+  return out;
+}
+
+// The server's clock as TIME answers it: whole seconds since the epoch and the
+// microseconds inside that second.
+export class ServerTime {
+  seconds: number = 0;
+  microseconds: number = 0;
+
+  constructor(seconds: number = 0, microseconds: number = 0) {
+    this.seconds = seconds;
+    this.microseconds = microseconds;
+  }
+
+  // The same instant in milliseconds since the epoch.
+  millis(): number {
+    return this.seconds * 1000 + Math.floor(this.microseconds / 1000);
+  }
 }
 
 // One entry of a stream: its id and the field/value pairs it carries.
