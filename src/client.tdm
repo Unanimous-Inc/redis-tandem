@@ -239,6 +239,15 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // The server's own clock, which is the one that stamps the keys it expires.
+  async time(): ServerTime {
+    const r = await this.call(["TIME"]);
+    const items = asArray(r, "TIME");
+    const secs = items.length > 0 ? asString(items[0], "TIME") : null;
+    const micros = items.length > 1 ? asString(items[1], "TIME") : null;
+    return new ServerTime(Number(secs === null ? "0" : secs), Number(micros === null ? "0" : micros));
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
@@ -1594,6 +1603,23 @@ fn fillInfo(text: string | null): any {
     out[line.slice(0, at)] = line.slice(at + 1);
   }
   return out;
+}
+
+// The server's clock as TIME answers it: whole seconds since the epoch and the
+// microseconds inside that second.
+export class ServerTime {
+  seconds: number = 0;
+  microseconds: number = 0;
+
+  constructor(seconds: number = 0, microseconds: number = 0) {
+    this.seconds = seconds;
+    this.microseconds = microseconds;
+  }
+
+  // The same instant in milliseconds since the epoch.
+  millis(): number {
+    return this.seconds * 1000 + Math.floor(this.microseconds / 1000);
+  }
 }
 
 // One entry of a stream: its id and the field/value pairs it carries.
