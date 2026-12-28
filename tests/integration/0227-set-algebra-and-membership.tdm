@@ -1,0 +1,52 @@
+// The set algebra against the real server: SINTER/SUNION/SDIFF, the three
+// stores, SMISMEMBER, SMOVE and the random member reads.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0227:");
+const a = p + "a";
+const b = p + "b";
+const c = p + "c";
+const out = p + "out";
+const c1 = await connect(redisUrl());
+await c1.del(a, b, c, out);
+
+await c1.sadd(a, "x", "y", "z");
+await c1.sadd(b, "y", "z", "w");
+await c1.sadd(c, "z", "w");
+
+const inter = await c1.sinter([a, b, c]);
+assert(inter.length === 1 && inter[0] === "z", "sinter answered " + inter.join(","));
+const uni = await c1.sunion([a, b]);
+assert(uni.length === 4, "sunion answered " + String(uni.length) + " members: " + uni.join(","));
+const diff = await c1.sdiff([a, b]);
+assert(diff.length === 1 && diff[0] === "x", "sdiff answered " + diff.join(","));
+
+// The stores write the destination and answer its size.
+assert(await c1.sinterstore(out, [a, b]) === 2, "sinterstore did not answer 2");
+const stored = await c1.smembers(out);
+assert(stored.length === 2, "the stored intersection held " + String(stored.length) + " members");
+assert(await c1.sunionstore(out, [a, c]) === 4, "sunionstore did not answer 4");
+assert(await c1.sdiffstore(out, [b, a]) === 1, "sdiffstore did not answer 1");
+const left = await c1.smembers(out);
+assert(left.length === 1 && left[0] === "w", "the stored difference was " + left.join(","));
+
+// SMISMEMBER answers each member in order, SMOVE moves one member.
+const flags = await c1.smismember(a, ["x", "nope"]);
+assert(flags.length === 2 && flags[0] === true && flags[1] === false, "smismember answered " + flags.join(","));
+assert(await c1.smove(a, b, "x") === true, "smove of a member did not move it");
+assert(await c1.smove(a, b, "nope") === false, "smove of a missing member answered true");
+assert(await c1.sismember(b, "x") === true, "the moved member did not land in the destination");
+
+// A random member (or null), and a count of distinct ones.
+const one = await c1.srandmember(a);
+assert(one !== null && (one === "y" || one === "z"), "srandmember answered " + String(one));
+const some = await c1.srandmembers(a, 5);
+assert(some.length === 2, "srandmembers answered " + String(some.length) + " members");
+const none = await c1.srandmember(p + "missing");
+assert(none === null, "srandmember on a missing set answered " + String(none));
+
+await c1.del(a, b, c, out);
+c1.close();
+println("0227-set-algebra-and-membership ok");

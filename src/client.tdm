@@ -652,6 +652,75 @@ export class Client {
     return asString(r, "SPOP");
   }
 
+  // The members the first set in `keys` shares with every other set.
+  async sinter(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SINTER", "", keys) as Value[]);
+    return asStrings(r, "SINTER");
+  }
+
+  // The members that appear in any of the sets in `keys`.
+  async sunion(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SUNION", "", keys) as Value[]);
+    return asStrings(r, "SUNION");
+  }
+
+  // The members of the first set in `keys` that none of the others carry.
+  async sdiff(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SDIFF", "", keys) as Value[]);
+    return asStrings(r, "SDIFF");
+  }
+
+  // SINTERSTORE, SUNIONSTORE and SDIFFSTORE: the same three results stored
+  // into `destination` (replacing what was there), answering the size.
+  async sinterstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SINTERSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SINTERSTORE");
+    return n === null ? 0 : n;
+  }
+
+  async sunionstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SUNIONSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SUNIONSTORE");
+    return n === null ? 0 : n;
+  }
+
+  async sdiffstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SDIFFSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SDIFFSTORE");
+    return n === null ? 0 : n;
+  }
+
+  // SISMEMBER for several members at once: true or false for each, in order.
+  async smismember(key: string, members: Value[]): boolean[] {
+    const args: any[] = ["SMISMEMBER", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "SMISMEMBER");
+    const out: boolean[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asNumber(items[i], "SMISMEMBER") === 1);
+    return out;
+  }
+
+  // Move one member from one set to another; false when the member was not in
+  // the source set.
+  async smove(source: string, destination: string, member: Value): boolean {
+    const r = await this.call(["SMOVE", source, destination, member]);
+    return asNumber(r, "SMOVE") === 1;
+  }
+
+  // One random member of a set, or null when the set is empty.
+  async srandmember(key: string): string | null {
+    const r = await this.call(["SRANDMEMBER", key]);
+    return asString(r, "SRANDMEMBER");
+  }
+
+  // Up to `count` random members: a positive count answers distinct members
+  // (at most the size of the set), a negative one may repeat them.
+  async srandmembers(key: string, count: number = 1): string[] {
+    const r = await this.conn.call(["SRANDMEMBER", key, String(count)] as Value[]);
+    return asStrings(r, "SRANDMEMBER");
+  }
+
   // ---- sorted sets --------------------------------------------------------
 
   async zadd(key: string, score: number, member: Value): boolean {
@@ -1320,6 +1389,15 @@ export class Client {
     }
     return out;
   }
+}
+
+// The key list the set operations share: the command, the destination when one
+// is stored into, then the keys.
+fn setKeys(command: string, destination: string, keys: string[]): any[] {
+  const args: any[] = [command];
+  if (destination !== "") args.push(destination);
+  for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+  return args;
 }
 
 // The MATCH and COUNT options every collection scan shares.

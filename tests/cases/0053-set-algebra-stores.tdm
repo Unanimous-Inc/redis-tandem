@@ -1,0 +1,35 @@
+// SINTERSTORE, SUNIONSTORE and SDIFFSTORE write the destination before the
+// keys and answer the size of the stored set.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SINTERSTORE out a b", "the server read " + cmd.join(" "));
+  peer.send(":2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SUNIONSTORE out a b c", "the server read " + cmd.join(" "));
+  peer.send(":3\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SDIFFSTORE out a b", "the server read " + cmd.join(" "));
+  peer.send(":0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+assert(await c.sinterstore("out", ["a", "b"]) === 2, "sinterstore did not answer 2");
+assert(await c.sunionstore("out", ["a", "b", "c"]) === 3, "sunionstore did not answer 3");
+assert(await c.sdiffstore("out", ["a", "b"]) === 0, "sdiffstore did not answer 0");
+
+c.close();
+srv.close();
+await serving;
+println("0053-set-algebra-stores ok");

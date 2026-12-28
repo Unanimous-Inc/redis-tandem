@@ -69,6 +69,29 @@ const pop = await c.blpop(["queue", "queue:backup"], 1);
 if (pop !== null) println(pop.key, pop.values[0]);
 ```
 
+### sets: algebra and membership
+
+```tandem
+await c.sadd("tour:set:a", "x", "y");
+await c.sadd("tour:set:b", "y", "z");
+println((await c.sinter(["tour:set:a", "tour:set:b"])).join(","));
+println((await c.sunion(["tour:set:a", "tour:set:b"])).join(","));
+println((await c.sdiff(["tour:set:a", "tour:set:b"])).join(","));
+println(await c.sismember("tour:set:a", "x"));
+await c.smove("tour:set:a", "tour:set:b", "x");
+println(await c.srandmember("tour:set:b"));
+```
+
+`sinter(keys)`, `sunion(keys)` and `sdiff(keys)` answer the members of the
+intersection, the union, or the first set minus the rest;
+`sinterstore(destination, keys)`, `sunionstore(...)` and `sdiffstore(...)` store
+that result into `destination` (replacing what was there) and answer its size.
+`smismember(key, members)` answers `true` or `false` for each member in order,
+`smove(source, destination, member)` moves one member and answers whether it
+moved, `srandmember(key)` answers one random member (or `null` on an empty
+set), and `srandmembers(key, count)` answers up to `count` of them (a positive
+count distinct, a negative one may repeat).
+
 ### a sorted set
 
 ```tandem
@@ -341,7 +364,7 @@ survived it.
 | keys | `del`, `unlink`, `exists`, `expire`, `pexpire`, `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename`, `renaming` |
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim`, `lmove`, `blmove`, `lmpop`, `blmpop`, `blpop`, `brpop` |
-| sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop` |
+| sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop`, `sinter`, `sunion`, `sdiff`, `sinterstore`, `sunionstore`, `sdiffstore`, `smismember`, `smove`, `srandmember`, `srandmembers` |
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
@@ -383,12 +406,12 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface (including blocking list pops and moves), SCAN and the
-collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub (including pattern
-subscriptions), client-side caching, sentinel discovery and failover, cluster
-routing and redirects, connection and pool stats, RESP3 reply shapes, scripting,
-the package manifest (`package.tdm` and `loki.toon`), the examples and the
-integration cases.
+command surface (including the set algebra and blocking list pops and moves),
+SCAN and the collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub
+(including pattern subscriptions), client-side caching, sentinel discovery and
+failover, cluster routing and redirects, connection and pool stats, RESP3 reply
+shapes, scripting, the package manifest (`package.tdm` and `loki.toon`), the
+examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
