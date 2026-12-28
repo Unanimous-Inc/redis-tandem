@@ -703,7 +703,7 @@ export class Client {
 
   // Move one member from one set to another; false when the member was not in
   // the source set.
-  async smove(source: string, destination: string, member: Value): Promise<boolean> {
+  async smove(source: string, destination: string, member: Value): boolean {
     const r = await this.call(["SMOVE", source, destination, member]);
     return asNumber(r, "SMOVE") === 1;
   }
@@ -716,7 +716,7 @@ export class Client {
 
   // Up to `count` random members: a positive count answers distinct members
   // (at most the size of the set), a negative one may repeat them.
-  async srandmembers(key: string, count: number = 1): Promise<string[]> {
+  async srandmembers(key: string, count: number = 1): string[] {
     const r = await this.conn.call(["SRANDMEMBER", key, String(count)] as Value[]);
     return asStrings(r, "SRANDMEMBER");
   }
