@@ -1283,6 +1283,43 @@ export class Client {
     }
     return out;
   }
+
+  // One page of a ZSCAN: the members with their scores that this page carried,
+  // and the cursor to ask with next.
+  async zscan(key: string, cursor: string = "0", options: CollectionScanOptions = {}): ScoredPage {
+    const r = await this.conn.call(collectionScanArgs("ZSCAN", key, cursor, options) as Value[]);
+    const page = new ScoredPage();
+    const parts = scanParts(r, "ZSCAN");
+    page.cursor = parts.cursor;
+    for (let i = 0; i + 1 < parts.body.length; i += 2) {
+      page.members.push(scoredMember(asString(parts.body[i], "ZSCAN"), asString(parts.body[i + 1], "ZSCAN")));
+    }
+    return page;
+  }
+
+  // Every member of a sorted set with its score, each once.
+  async zscanAll(key: string, options: CollectionScanOptions = {}): ScoredMember[] {
+    const index = new Map();
+    const out: ScoredMember[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.zscan(key, cursor, options);
+      for (let i = 0; i < page.members.length; i++) {
+        const m = page.members[i];
+        if (index.has(m.member)) {
+          const earlier: any = index.get(m.member);
+          earlier.score = m.score;
+        } else {
+          index.set(m.member, m);
+          out.push(m);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
 }
 
 // The MATCH and COUNT options every collection scan shares.
