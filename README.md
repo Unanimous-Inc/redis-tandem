@@ -410,6 +410,7 @@ survived it.
 | sentinel | `connectSentinel(sentinels, masterName, timeout?)`, `s.client`, `s.master`, `s.refresh()`, `s.follow(handler?)`, `s.close()` |
 | cluster | `connectCluster(seeds, timeout?)`, `cc.cmd(...args)`, `cc.call(args)`, `cc.clientFor(key)`, `cc.slotOf(key)`, `cc.nodes`, `cc.refresh()`, `cc.close()`, `keySlot`, `hashTag`, `crc16` |
 | scripting | `eval`, `evalsha`, `scriptLoad` |
+| the server | `ping`, `echo`, `info`, `dbsize`, `time`, `configGet`, `configSet`, `flushdb`, `flushall` |
 | anything else | `call(args)`, `cmd(...args)`, `pipeline([[...]])` |
 | connections | `connect(url, timeout?)`, `new Pool(url, size, idleTimeout, timeout)`, `close`, `isClosed`, `driver` |
 | stats | `c.stats()` (`commands`, `replies`, `errors`, `pushes`, `bytesSent`, `bytesReceived`, `timeouts`), `pool.stats()` (`acquired`, `reused`, `opened`, `closed`, `dropped`, `waited`, `inUse`, `idle`, `size`) |
