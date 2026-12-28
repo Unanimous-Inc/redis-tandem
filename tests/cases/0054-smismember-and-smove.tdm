@@ -1,0 +1,38 @@
+// SMISMEMBER answers true or false for each member in order and SMOVE writes
+// the source, the destination and the member, answering whether it moved.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SMISMEMBER s a b c", "the server read " + cmd.join(" "));
+  peer.send("*3\r\n:1\r\n:0\r\n:1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SMOVE s t a", "the server read " + cmd.join(" "));
+  peer.send(":1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SMOVE s t missing", "the server read " + cmd.join(" "));
+  peer.send(":0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const flags = await c.smismember("s", ["a", "b", "c"]);
+assert(flags.length === 3, "smismember answered " + String(flags.length) + " flags");
+assert(flags[0] === true && flags[1] === false && flags[2] === true, "the flags were " + flags.join(","));
+
+assert(await c.smove("s", "t", "a") === true, "smove of a member did not move it");
+assert(await c.smove("s", "t", "missing") === false, "smove of a missing member answered true");
+
+c.close();
+srv.close();
+await serving;
+println("0054-smismember-and-smove ok");
