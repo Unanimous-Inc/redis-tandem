@@ -100,7 +100,20 @@ await c.zadd("scores", 20, "grace");
 for (const m of await c.zrange("scores", 0, -1, true)) {
   println(m.member, m.score);
 }
+println(await c.zmscore("scores", ["ada", "nobody"]));  // [10, null]
+for (const m of await c.zpopmax("scores")) {
+  println("popped", m.member, m.score);
+}
 ```
+
+`zmscore(key, members)` answers one score per member in the order asked, with
+`null` for a member that is not in the set, and `zrevrangebyscore(key, max,
+min, withScores?)` walks a score range highest score first. `zremrangebyrank(key,
+start, stop)` and `zremrangebyscore(key, min, max)` drop the members in that
+range (scores inclusive unless parenthesised, as in `zrangebyscore`) and answer
+how many went. `zpopmin(key, count?)` and `zpopmax(key, count?)` remove the
+lowest or the highest scoring members and answer them as `ScoredMember` values
+(`member`, `score`).
 
 ### a stream
 
