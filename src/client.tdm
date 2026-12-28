@@ -272,6 +272,12 @@ export class Client {
     return asObject(r, "CONFIG GET");
   }
 
+  // Change one server parameter; the server accepts or refuses it at once.
+  async configSet(parameter: string, value: string): boolean {
+    const r = await this.call(["CONFIG", "SET", parameter, value]);
+    return asString(r, "CONFIG SET") === "OK";
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
