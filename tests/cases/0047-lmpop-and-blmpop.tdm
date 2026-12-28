@@ -1,0 +1,58 @@
+// LMPOP and BLMPOP write the key count, the keys, the end and an optional
+// COUNT, and read the [key, [values]] reply into a ListPop; an empty answer
+// or a timeout is null.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "LMPOP 2 a b LEFT", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\nb\r\n*1\r\n$2\r\nv1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "LMPOP 1 a RIGHT COUNT 3", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\na\r\n*3\r\n$2\r\nv1\r\n$2\r\nv2\r\n$2\r\nv3\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "LMPOP 1 a LEFT", "the server read " + cmd.join(" "));
+  peer.send("*-1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "BLMPOP 1 2 a b LEFT COUNT 2", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\na\r\n*2\r\n$2\r\nv1\r\n$2\r\nv2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "BLMPOP 0.5 1 a RIGHT", "the server read " + cmd.join(" "));
+  peer.send("*-1\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const one = await c.lmpop(["a", "b"], "LEFT");
+assert(one !== null, "lmpop answered null for a list that had an element");
+assert(one.key === "b" && one.values.length === 1 && one.values[0] === "v1", "the first pop was " + one.key + " " + one.values.join(","));
+
+const many = await c.lmpop(["a"], "RIGHT", 3);
+assert(many !== null && many.key === "a", "the counted pop answered " + String(many));
+assert(many.values.length === 3 && many.values[2] === "v3", "the counted pop carried " + many.values.join(","));
+
+const empty = await c.lmpop(["a"], "LEFT");
+assert(empty === null, "lmpop on an empty list answered " + String(empty));
+
+const blocked = await c.blmpop(["a", "b"], "LEFT", 1, 2);
+assert(blocked !== null && blocked.key === "a" && blocked.values.length === 2, "blmpop answered " + String(blocked));
+assert(blocked.values[1] === "v2", "blmpop carried " + blocked.values.join(","));
+
+const timedOut = await c.blmpop(["a"], "RIGHT", 0.5);
+assert(timedOut === null, "blmpop on a timeout answered " + String(timedOut));
+
+c.close();
+srv.close();
+await serving;
+println("0047-lmpop-and-blmpop ok");

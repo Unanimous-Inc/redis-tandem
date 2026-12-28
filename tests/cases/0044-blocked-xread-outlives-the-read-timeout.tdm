@@ -1,0 +1,41 @@
+// A blocked XREAD outlives the connection's read timeout: the read deadline is
+// extended to cover the BLOCK, so an entry that arrives after the normal
+// timeout still reaches the caller, and the timeout is restored afterwards.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd[0] === "XREAD", "the server read " + cmd.join(" "));
+  // Longer than the client's 300 ms read timeout, shorter than the block.
+  await delay(450);
+  peer.send("*1\r\n*2\r\n$2\r\nst\r\n*1\r\n*2\r\n$3\r\n1-0\r\n*2\r\n$1\r\nf\r\n$1\r\nv\r\n");
+
+  // The next command is not blocked: its reply arrives at once and the read
+  // timeout is the one the client was connected with again.
+  cmd = peer.command();
+  assert(cmd[0] === "PING", "the server read " + cmd.join(" "));
+  peer.send("+PONG\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 300);
+const streams: any = {};
+streams["st"] = "$";
+const reads = await c.xread(streams, { block: 600 });
+assert(reads.length === 1, "the blocked read answered " + String(reads.length) + " streams");
+assert(reads[0].entries.length === 1 && reads[0].entries[0].id === "1-0", "the blocked read carried " + String(reads[0].entries.length) + " entries");
+
+const pong = await c.ping();
+assert(pong === "PONG", "the ping after the blocked read answered " + pong);
+assert(c.connection().timeout === 300, "the read timeout after the blocked read was " + String(c.connection().timeout));
+
+c.close();
+srv.close();
+await serving;
+println("0044-blocked-xread-outlives-the-read-timeout ok");

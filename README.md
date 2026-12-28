@@ -52,6 +52,23 @@ await c.rpush("queue", "first", "second");
 println(await c.lrange("queue", 0, -1));  // ["first", "second"]
 ```
 
+`lmove(source, destination, from, to)` and `blmove(...)` move one element
+between lists (`"LEFT"` or `"RIGHT"` for each end); `lmpop(keys, direction,
+count)` and `blmpop(keys, direction, timeout, count)` pop up to `count`
+elements from the first list in `keys` that has any; `blpop(keys, timeout)`
+and `brpop(keys, timeout)` pop one element from the head or tail of the first
+non-empty list in `keys`. The blocking calls take the wait in seconds (`0`
+waits forever) and wait as long as they ask: the read deadline is extended to
+cover the block plus a second of slack and restored afterwards, so a client
+connected with a short timeout does not abandon a long wait. A wait that ran
+out with nothing to pop answers `null`; a pop answers a `ListPop` with the
+`key` it took from and the `values` it took:
+
+```tandem
+const pop = await c.blpop(["queue", "queue:backup"], 1);
+if (pop !== null) println(pop.key, pop.values[0]);
+```
+
 ### a sorted set
 
 ```tandem
@@ -77,7 +94,10 @@ for (const e of await c.xrange("events", "-", "+")) {
 `nomkstream`, and `maxlen` or `minid` with `approximate` and `limit`.
 `xrange` and `xrevrange` answer `StreamEntry` values (`id`, `fields`);
 `xread` takes a map of stream to the id to start after, with `count` and
-`block`, and answers `StreamRead` values. `xdel` and `xtrim` remove entries.
+`block`, and answers `StreamRead` values. `block` (milliseconds) waits as long
+as it asks: the read deadline covers the block, so a `block` longer than the
+connection timeout still returns the entries that arrived. `xdel` and `xtrim`
+remove entries.
 Consumer groups: `xgroupCreate` (with `mkstream`), `xgroupDestroy`,
 `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup` (with `count`,
 `block`, `noack`), `xack`, `xpending` (summary), `xpendingRange` (extended
@@ -300,7 +320,7 @@ survived it.
 | strings | `get`, `getBytes`, `set`, `setnx`, `getset`, `append`, `strlen`, `incr`, `incrby`, `decr`, `decrby`, `mget`, `mset` |
 | keys | `del`, `unlink`, `exists`, `expire`, `pexpire`, `ttl`, `pttl`, `expiretime`, `persist`, `type`, `keys`, `rename`, `renaming` |
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
-| lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim` |
+| lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim`, `lmove`, `blmove`, `lmpop`, `blmpop`, `blpop`, `brpop` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop` |
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
@@ -343,11 +363,11 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface, SCAN, transactions, pub/sub (including pattern subscriptions),
-client-side caching, sentinel discovery and failover, cluster routing and
-redirects, connection and pool stats, RESP3 reply shapes, scripting, the package
-manifest (`package.tdm` and `loki.toon`), the examples and the integration
-cases.
+command surface (including blocking list pops and moves), SCAN, transactions,
+pub/sub (including pattern subscriptions), client-side caching, sentinel
+discovery and failover, cluster routing and redirects, connection and pool
+stats, RESP3 reply shapes, scripting, the package manifest (`package.tdm` and
+`loki.toon`), the examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.

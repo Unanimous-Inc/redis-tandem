@@ -20,6 +20,14 @@ println(await c.hgetall("ada"));
 await c.rpush("queue", "first", "second");
 println(await c.lrange("queue", 0, -1));
 
+// a blocking pop and a counted pop on a list that already has elements
+await c.rpush("tour:list", "a", "b", "c");
+const blp = await c.blpop(["tour:list"], 1);
+println(blp === null ? "none" : blp.key + " " + blp.values[0]);
+const lmp = await c.lmpop(["tour:list"], "RIGHT", 2);
+println(lmp === null ? "none" : lmp.values.join(","));
+await c.del("tour:list");
+
 // a sorted set
 await c.zadd("scores", 10, "ada");
 await c.zadd("scores", 20, "grace");

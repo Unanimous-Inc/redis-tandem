@@ -34,6 +34,7 @@ export {
 export {
   Client,
   ScoredMember,
+  ListPop,
   ScanPage,
   StreamEntry,
   StreamRead,

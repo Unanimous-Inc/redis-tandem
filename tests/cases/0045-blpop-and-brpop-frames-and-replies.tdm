@@ -1,0 +1,37 @@
+// BLPOP and BRPOP write the keys and the timeout, and read the [key, value]
+// reply into a ListPop; a wait that ran out with nothing to pop answers null.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "BLPOP a b 1", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\nb\r\n$2\r\nv1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "BRPOP a 0.5", "the server read " + cmd.join(" "));
+  peer.send("*-1\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const pop = await c.blpop(["a", "b"], 1);
+assert(pop !== null, "blpop answered null for a list that had an element");
+assert(pop.key === "b", "the popped key was " + pop.key);
+assert(pop.values.length === 1 && pop.values[0] === "v1", "the popped values were " + pop.values.join(","));
+
+const none = await c.brpop(["a"], 0.5);
+assert(none === null, "brpop answered " + String(none) + " for a timeout");
+
+assert(c.connection().timeout === 2000, "the read timeout after the pops was " + String(c.connection().timeout));
+
+c.close();
+srv.close();
+await serving;
+println("0045-blpop-and-brpop-frames-and-replies ok");
