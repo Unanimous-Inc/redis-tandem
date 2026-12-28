@@ -1,0 +1,43 @@
+// XREADGROUP on a RESP3 connection answers the same stream map as XREAD, and
+// the client reads it into StreamRead values; the pending summary on RESP3
+// still has its four elements.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  const hello = peer.command();
+  assert(hello[0] === "HELLO" && hello[1] === "3", "the handshake did not ask for RESP3: " + hello.join(" "));
+  peer.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "XREADGROUP GROUP g c COUNT 1 STREAMS st >", "the server read " + cmd.join(" "));
+  peer.send("%1\r\n$2\r\nst\r\n*1\r\n*2\r\n$3\r\n2-0\r\n*2\r\n$1\r\nk\r\n$1\r\nx\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XPENDING st g", "the server read " + cmd.join(" "));
+  peer.send("*4\r\n:1\r\n$3\r\n2-0\r\n$3\r\n2-0\r\n*1\r\n*2\r\n$1\r\nc\r\n:1\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port) + "?protocol=3", 2000);
+
+const reads = await c.xreadgroup("g", "c", { st: ">" }, { count: 1 });
+assert(reads.length === 1, "xreadgroup answered " + String(reads.length) + " streams");
+assert(reads[0].stream === "st", "the stream was " + reads[0].stream);
+assert(reads[0].entries.length === 1, "the stream carried " + String(reads[0].entries.length) + " entries");
+assert(reads[0].entries[0].id === "2-0" && reads[0].entries[0].fields.k === "x", "the entry was " + reads[0].entries[0].id);
+
+const summary = await c.xpending("st", "g");
+assert(summary.count === 1, "pending counted " + String(summary.count));
+assert(summary.minId === "2-0" && summary.maxId === "2-0", "pending ids were " + String(summary.minId) + " " + String(summary.maxId));
+assert(summary.consumers.length === 1 && summary.consumers[0].name === "c" && summary.consumers[0].count === 1, "the consumer row was " + String(summary.consumers[0].name));
+
+c.close();
+srv.close();
+await serving;
+println("0042-resp3-xreadgroup-stream-map ok");
