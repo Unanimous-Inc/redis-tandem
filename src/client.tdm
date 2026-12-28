@@ -690,6 +690,24 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // SISMEMBER for several members at once: true or false for each, in order.
+  async smismember(key: string, members: Value[]): boolean[] {
+    const args: any[] = ["SMISMEMBER", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "SMISMEMBER");
+    const out: boolean[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asNumber(items[i], "SMISMEMBER") === 1);
+    return out;
+  }
+
+  // Move one member from one set to another; false when the member was not in
+  // the source set.
+  async smove(source: string, destination: string, member: Value): Promise<boolean> {
+    const r = await this.call(["SMOVE", source, destination, member]);
+    return asNumber(r, "SMOVE") === 1;
+  }
+
   // ---- sorted sets --------------------------------------------------------
 
   async zadd(key: string, score: number, member: Value): boolean {
