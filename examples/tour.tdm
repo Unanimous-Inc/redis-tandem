@@ -45,6 +45,17 @@ await c.zadd("scores", 20, "grace");
 for (const m of await c.zrange("scores", 0, -1, true)) {
   println(m.member, m.score);
 }
+println(await c.zmscore("scores", ["ada", "nobody"]));
+for (const m of await c.zrevrangebyscore("scores", "+inf", "-inf", true)) {
+  println("highest first", m.member, m.score);
+}
+await c.zadd("tour:zpop", 1, "low");
+await c.zadd("tour:zpop", 9, "high");
+for (const m of await c.zpopmax("tour:zpop")) {
+  println("popped", m.member, m.score);
+}
+println("dropped", await c.zremrangebyscore("tour:zpop", "-inf", "1"));
+await c.del("tour:zpop");
 
 // a stream
 await c.xadd("events", { kind: "click", n: "1" }, { id: "1-0" });
