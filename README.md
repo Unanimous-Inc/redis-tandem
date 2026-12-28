@@ -114,6 +114,27 @@ for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
 `scan(cursor, options)` answers one page (`cursor`, `keys`); `scanAll` follows
 the cursor until it is back to `"0"` and answers each key once.
 
+### scanning a collection
+
+```tandem
+for (const f of await c.hscanAll("ada", { count: 10 })) {
+  println("field", f.field, f.value);
+}
+for (const m of await c.zscanAll("scores", { count: 10 })) {
+  println("member", m.member, m.score);
+}
+```
+
+A hash, a set and a sorted set walk the same way the keyspace does, without
+reading the whole collection in one reply: `hscan(key, cursor, options)` and
+`sscan(key, cursor, options)` answer a `ScanPage` (`cursor`, `keys`), `zscan`
+answers a `ScoredPage` (`cursor`, `members` of `ScoredMember`), and `hscan`
+answers a `ScanFieldPage` (`cursor`, `entries` of `ScanField { field, value }`).
+The options are `match` and `count` (these commands have no `TYPE`). The
+`hscanAll`, `sscanAll` and `zscanAll` walks follow the cursor to `"0"` and count
+an element Redis hands back twice once (a hash field or a member keeps the
+latest value).
+
 ### a pipeline
 
 ```tandem
