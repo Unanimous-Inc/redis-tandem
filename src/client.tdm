@@ -708,6 +708,19 @@ export class Client {
     return asNumber(r, "SMOVE") === 1;
   }
 
+  // One random member of a set, or null when the set is empty.
+  async srandmember(key: string): string | null {
+    const r = await this.call(["SRANDMEMBER", key]);
+    return asString(r, "SRANDMEMBER");
+  }
+
+  // Up to `count` random members: a positive count answers distinct members
+  // (at most the size of the set), a negative one may repeat them.
+  async srandmembers(key: string, count: number = 1): Promise<string[]> {
+    const r = await this.conn.call(["SRANDMEMBER", key, String(count)] as Value[]);
+    return asStrings(r, "SRANDMEMBER");
+  }
+
   // ---- sorted sets --------------------------------------------------------
 
   async zadd(key: string, score: number, member: Value): boolean {
