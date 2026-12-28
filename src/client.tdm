@@ -1223,6 +1223,31 @@ export class Client {
     }
     return page;
   }
+
+  // Every field of a hash, each once: the cursor is followed to "0" and a
+  // field Redis hands back twice is counted once, with the latest value.
+  async hscanAll(key: string, options: CollectionScanOptions = {}): ScanField[] {
+    const index = new Map();
+    const out: ScanField[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.hscan(key, cursor, options);
+      for (let i = 0; i < page.entries.length; i++) {
+        const e = page.entries[i];
+        if (index.has(e.field)) {
+          const earlier: any = index.get(e.field);
+          earlier.value = e.value;
+        } else {
+          index.set(e.field, e);
+          out.push(e);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
 }
 
 // The MATCH and COUNT options every collection scan shares.
