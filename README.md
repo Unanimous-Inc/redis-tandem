@@ -419,7 +419,7 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface (including the set algebra and blocking list pops and moves),
+command surface (including the set algebra, sorted-set trims and pops, and blocking list pops and moves),
 SCAN and the collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub
 (including pattern subscriptions), client-side caching, sentinel discovery and
 failover, cluster routing and redirects, connection and pool stats, RESP3 reply
