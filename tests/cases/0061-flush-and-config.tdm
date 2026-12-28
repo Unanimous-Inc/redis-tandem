@@ -1,0 +1,50 @@
+// FLUSHDB and FLUSHALL send ASYNC only when asked to, CONFIG GET reads its
+// flat RESP2 parameter/value array into an object and CONFIG SET answers
+// whether the server accepted the parameter.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "FLUSHDB", "the server read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "FLUSHDB ASYNC", "the server read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "FLUSHALL ASYNC", "the server read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "CONFIG GET maxmemory*", "the server read " + cmd.join(" "));
+  peer.send("*4\r\n$9\r\nmaxmemory\r\n$1\r\n0\r\n$17\r\nmaxmemory-samples\r\n$1\r\n5\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "CONFIG SET maxmemory 0", "the server read " + cmd.join(" "));
+  peer.send("+OK\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+assert(await c.flushdb() === true, "flushdb did not answer OK");
+assert(await c.flushdb(true) === true, "flushdb async did not answer OK");
+assert(await c.flushall(true) === true, "flushall async did not answer OK");
+
+const parameters = await c.configGet("maxmemory*");
+assert(parameters.maxmemory === "0", "maxmemory was " + String(parameters.maxmemory));
+assert(parameters["maxmemory-samples"] === "5", "maxmemory-samples was " + String(parameters["maxmemory-samples"]));
+
+assert(await c.configSet("maxmemory", "0") === true, "configSet did not answer OK");
+
+c.close();
+srv.close();
+await serving;
+println("0061-flush-and-config ok");
