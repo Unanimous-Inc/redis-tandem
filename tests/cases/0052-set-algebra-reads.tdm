@@ -1,0 +1,40 @@
+// SINTER, SUNION and SDIFF write every key and read the members back as a list
+// of strings, an empty result being an empty list.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SINTER a b c", "the server read " + cmd.join(" "));
+  peer.send("*1\r\n$1\r\nx\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SUNION a b", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\nx\r\n$1\r\ny\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SDIFF a b", "the server read " + cmd.join(" "));
+  peer.send("*0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const inter = await c.sinter(["a", "b", "c"]);
+assert(inter.length === 1 && inter[0] === "x", "sinter answered " + inter.join(","));
+
+const uni = await c.sunion(["a", "b"]);
+assert(uni.length === 2 && uni[0] === "x" && uni[1] === "y", "sunion answered " + uni.join(","));
+
+const diff = await c.sdiff(["a", "b"]);
+assert(diff.length === 0, "sdiff answered " + diff.join(","));
+
+c.close();
+srv.close();
+await serving;
+println("0052-set-algebra-reads ok");
