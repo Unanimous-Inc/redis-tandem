@@ -794,6 +794,18 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // The scores of several members in one round trip, in the order asked, with
+  // null for a member that is not in the set.
+  async zmscore(key: string, members: Value[]): any[] {
+    const args: any[] = ["ZMSCORE", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "ZMSCORE");
+    const out: any[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asNumber(items[i], "ZMSCORE"));
+    return out;
+  }
+
   // Pop the lowest-scoring members with their scores: one when no count is
   // given, at most `count` otherwise, and an empty list on a missing set.
   async zpopmin(key: string, count: number = 1): ScoredMember[] {
