@@ -652,6 +652,24 @@ export class Client {
     return asString(r, "SPOP");
   }
 
+  // The members the first set in `keys` shares with every other set.
+  async sinter(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SINTER", "", keys) as Value[]);
+    return asStrings(r, "SINTER");
+  }
+
+  // The members that appear in any of the sets in `keys`.
+  async sunion(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SUNION", "", keys) as Value[]);
+    return asStrings(r, "SUNION");
+  }
+
+  // The members of the first set in `keys` that none of the others carry.
+  async sdiff(keys: string[]): string[] {
+    const r = await this.conn.call(setKeys("SDIFF", "", keys) as Value[]);
+    return asStrings(r, "SDIFF");
+  }
+
   // ---- sorted sets --------------------------------------------------------
 
   async zadd(key: string, score: number, member: Value): boolean {
@@ -1320,6 +1338,15 @@ export class Client {
     }
     return out;
   }
+}
+
+// The key list the set operations share: the command, the destination when one
+// is stored into, then the keys.
+fn setKeys(command: string, destination: string, keys: string[]): any[] {
+  const args: any[] = [command];
+  if (destination !== "") args.push(destination);
+  for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+  return args;
 }
 
 // The MATCH and COUNT options every collection scan shares.
