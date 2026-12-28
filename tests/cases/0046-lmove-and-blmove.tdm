@@ -1,0 +1,44 @@
+// LMOVE and BLMOVE write both ends and answer the moved element; an empty
+// source answers null, and BLMOVE carries its timeout.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "LMOVE src dst RIGHT LEFT", "the server read " + cmd.join(" "));
+  peer.send("$1\r\nx\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "LMOVE empty dst LEFT RIGHT", "the server read " + cmd.join(" "));
+  peer.send("$-1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "BLMOVE src dst LEFT LEFT 2", "the server read " + cmd.join(" "));
+  peer.send("$1\r\ny\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "BLMOVE empty dst RIGHT RIGHT 0.5", "the server read " + cmd.join(" "));
+  peer.send("$-1\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const moved = await c.lmove("src", "dst");
+assert(moved === "x", "lmove answered " + String(moved));
+const empty = await c.lmove("empty", "dst", "LEFT", "RIGHT");
+assert(empty === null, "lmove on an empty list answered " + String(empty));
+const blocked = await c.blmove("src", "dst", "LEFT", "LEFT", 2);
+assert(blocked === "y", "blmove answered " + String(blocked));
+const timedOut = await c.blmove("empty", "dst", "RIGHT", "RIGHT", 0.5);
+assert(timedOut === null, "blmove on a timeout answered " + String(timedOut));
+
+c.close();
+srv.close();
+await serving;
+println("0046-lmove-and-blmove ok");
