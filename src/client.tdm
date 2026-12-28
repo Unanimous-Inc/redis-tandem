@@ -248,6 +248,23 @@ export class Client {
     return new ServerTime(Number(secs === null ? "0" : secs), Number(micros === null ? "0" : micros));
   }
 
+  // Empty the selected database. With `asynchronous` the keys are freed on a
+  // background thread and the reply comes back at once.
+  async flushdb(asynchronous: boolean = false): boolean {
+    const args: any[] = ["FLUSHDB"];
+    if (asynchronous) args.push("ASYNC");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "FLUSHDB") === "OK";
+  }
+
+  // Empty every database on the server.
+  async flushall(asynchronous: boolean = false): boolean {
+    const args: any[] = ["FLUSHALL"];
+    if (asynchronous) args.push("ASYNC");
+    const r = await this.conn.call(args as Value[]);
+    return asString(r, "FLUSHALL") === "OK";
+  }
+
   // ---- strings ------------------------------------------------------------
 
   async get(key: string): string | null {
