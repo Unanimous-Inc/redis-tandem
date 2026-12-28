@@ -1,0 +1,44 @@
+// On a RESP3 connection XREAD answers a map of stream name to entries; the
+// client reads the same StreamRead values as RESP2, and a blocked read that
+// timed out answers an empty list.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  const hello = peer.command();
+  assert(hello[0] === "HELLO" && hello[1] === "3", "the handshake did not ask for RESP3: " + hello.join(" "));
+  peer.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "XREAD STREAMS st 0", "the server read " + cmd.join(" "));
+  // RESP3: a map with one entry, the stream name mapped to its entries.
+  peer.send("%1\r\n$2\r\nst\r\n*2\r\n*2\r\n$3\r\n1-0\r\n*2\r\n$1\r\nf\r\n$1\r\nv\r\n*2\r\n$3\r\n1-1\r\n*2\r\n$1\r\nf\r\n$1\r\nw\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "XREAD BLOCK 10 STREAMS st $", "the server read " + cmd.join(" "));
+  peer.send("_\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port) + "?protocol=3", 2000);
+
+const reads = await c.xread({ st: "0" });
+assert(reads.length === 1, "xread answered " + String(reads.length) + " streams");
+assert(reads[0].stream === "st", "the stream was " + reads[0].stream);
+assert(reads[0].entries.length === 2, "the stream carried " + String(reads[0].entries.length) + " entries");
+assert(reads[0].entries[0].id === "1-0", "the first id was " + reads[0].entries[0].id);
+assert(reads[0].entries[0].fields.f === "v", "the first fields were " + String(reads[0].entries[0].fields.f));
+assert(reads[0].entries[1].id === "1-1" && reads[0].entries[1].fields.f === "w", "the second entry was " + reads[0].entries[1].id);
+
+const blocked = await c.xread({ st: "$" }, { block: 10 });
+assert(blocked.length === 0, "a blocked read that timed out answered " + String(blocked.length) + " streams");
+
+c.close();
+srv.close();
+await serving;
+println("0041-resp3-xread-stream-map ok");
