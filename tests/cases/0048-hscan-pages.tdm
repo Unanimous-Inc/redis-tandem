@@ -1,0 +1,44 @@
+// HSCAN writes the key, the cursor and the MATCH/COUNT options, and reads a
+// page of field/value pairs with the cursor to ask with next.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "HSCAN h 0", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n7\r\n*2\r\n$1\r\na\r\n$1\r\n1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "HSCAN h 7 MATCH a* COUNT 5", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n0\r\n*4\r\n$1\r\nb\r\n$1\r\n2\r\n$1\r\nc\r\n$1\r\n3\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "HSCAN missing 0", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n0\r\n*0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const first = await c.hscan("h", "0");
+assert(first.cursor === "7", "the first cursor was " + first.cursor);
+assert(first.entries.length === 1, "the first page carried " + String(first.entries.length) + " fields");
+assert(first.entries[0].field === "a" && first.entries[0].value === "1", "the first field was " + first.entries[0].field + " " + first.entries[0].value);
+
+const second = await c.hscan("h", "7", { match: "a*", count: 5 });
+assert(second.cursor === "0", "the last cursor was " + second.cursor);
+assert(second.entries.length === 2, "the second page carried " + String(second.entries.length) + " fields");
+assert(second.entries[1].field === "c" && second.entries[1].value === "3", "the second field was " + second.entries[1].field);
+
+const empty = await c.hscan("missing");
+assert(empty.cursor === "0" && empty.entries.length === 0, "the missing hash answered " + String(empty.entries.length) + " fields");
+
+c.close();
+srv.close();
+await serving;
+println("0048-hscan-pages ok");

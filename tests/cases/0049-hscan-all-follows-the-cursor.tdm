@@ -1,0 +1,34 @@
+// hscanAll follows the cursor to "0" and counts a field Redis hands back twice
+// once, keeping the latest value.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "HSCAN h 0", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n5\r\n*4\r\n$1\r\na\r\n$1\r\n1\r\n$1\r\nb\r\n$1\r\n2\r\n");
+
+  // The second page hands "a" back with a new value, as a rehashing hash may.
+  cmd = peer.command();
+  assert(cmd.join(" ") === "HSCAN h 5", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n0\r\n*4\r\n$1\r\na\r\n$1\r\n9\r\n$1\r\nc\r\n$1\r\n3\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+const fields = await c.hscanAll("h");
+assert(fields.length === 3, "hscanAll answered " + String(fields.length) + " fields");
+const names: string[] = [];
+for (let i = 0; i < fields.length; i++) names.push(fields[i].field);
+assert(names.join(",") === "a,b,c", "the fields were " + names.join(","));
+assert(fields[0].value === "9", "the repeated field kept the value " + fields[0].value);
+assert(fields[1].value === "2" && fields[2].value === "3", "the other values were " + fields[1].value + " " + fields[2].value);
+c.close();
+srv.close();
+await serving;
+println("0049-hscan-all-follows-the-cursor ok");

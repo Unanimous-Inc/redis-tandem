@@ -1,0 +1,43 @@
+// ZSCAN reads a page of members with their scores (values in the reply, as
+// numbers) and the next cursor; zscanAll follows the cursor to "0" counting a
+// member Redis hands back twice once, with the latest score.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "ZSCAN z 0 COUNT 5", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n9\r\n*4\r\n$1\r\na\r\n$3\r\n1.5\r\n$1\r\nb\r\n$1\r\n2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZSCAN z 0", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n9\r\n*4\r\n$1\r\na\r\n$3\r\n1.5\r\n$1\r\nb\r\n$1\r\n2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZSCAN z 9", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n0\r\n*2\r\n$1\r\na\r\n$1\r\n3\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const page = await c.zscan("z", "0", { count: 5 });
+assert(page.cursor === "9", "the first cursor was " + page.cursor);
+assert(page.members.length === 2, "the first page carried " + String(page.members.length) + " members");
+assert(page.members[0].member === "a" && page.members[0].score === 1.5, "the first member was " + page.members[0].member + " " + String(page.members[0].score));
+assert(page.members[1].member === "b" && page.members[1].score === 2, "the second member was " + page.members[1].member + " " + String(page.members[1].score));
+
+const all = await c.zscanAll("z");
+assert(all.length === 2, "zscanAll answered " + String(all.length) + " members: " + all[0].member);
+assert(all[0].member === "a" && all[0].score === 3, "the repeated member kept the score " + String(all[0].score));
+assert(all[1].member === "b" && all[1].score === 2, "the other member was " + all[1].member + " " + String(all[1].score));
+
+c.close();
+srv.close();
+await serving;
+println("0051-zscan-and-zscan-all ok");

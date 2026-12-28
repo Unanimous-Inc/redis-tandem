@@ -1,0 +1,39 @@
+// SSCAN reads a page of members with the next cursor, and sscanAll follows the
+// cursor to "0" counting a member Redis hands back twice once.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SSCAN s 0 MATCH a* COUNT 5", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n3\r\n*1\r\n$1\r\na\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SSCAN s 0", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n3\r\n*1\r\n$1\r\na\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SSCAN s 3", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\n0\r\n*2\r\n$1\r\na\r\n$1\r\nb\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const page = await c.sscan("s", "0", { match: "a*", count: 5 });
+assert(page.cursor === "3", "the first cursor was " + page.cursor);
+assert(page.keys.length === 1 && page.keys[0] === "a", "the first page carried " + page.keys.join(","));
+
+const members = await c.sscanAll("s");
+assert(members.length === 2, "sscanAll answered " + String(members.length) + " members: " + members.join(","));
+assert(members[0] === "a" && members[1] === "b", "the members were " + members.join(","));
+
+c.close();
+srv.close();
+await serving;
+println("0050-sscan-and-sscan-all ok");

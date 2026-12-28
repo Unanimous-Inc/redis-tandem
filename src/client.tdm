@@ -45,6 +45,12 @@ export interface ScanOptions {
   type?: string;
 }
 
+// HSCAN, SSCAN and ZSCAN take MATCH and COUNT only: there is no TYPE.
+export interface CollectionScanOptions {
+  match?: string;
+  count?: number;
+}
+
 export interface ExpireOptions {
   nx?: boolean;
   xx?: boolean;
@@ -100,6 +106,29 @@ export interface CacheOptions {
 export class ScanPage {
   cursor: string = "0";
   keys: string[] = [];
+}
+
+// One field of a hash that HSCAN carried.
+export class ScanField {
+  field: string = "";
+  value: string = "";
+
+  constructor(field: string = "", value: string = "") {
+    this.field = field;
+    this.value = value;
+  }
+}
+
+// One page of an HSCAN: the next cursor and the fields this page carried.
+export class ScanFieldPage {
+  cursor: string = "0";
+  entries: ScanField[] = [];
+}
+
+// One page of a ZSCAN: the next cursor and the members with their scores.
+export class ScoredPage {
+  cursor: string = "0";
+  members: ScoredMember[] = [];
 }
 
 export class Client {
@@ -1179,6 +1208,151 @@ export class Client {
     }
     return out;
   }
+
+  // One page of an HSCAN: the fields a hash page carried and the cursor to ask
+  // with next. `match` and `count` are passed through as MATCH and COUNT.
+  async hscan(key: string, cursor: string = "0", options: CollectionScanOptions = {}): ScanFieldPage {
+    const r = await this.conn.call(collectionScanArgs("HSCAN", key, cursor, options) as Value[]);
+    const page = new ScanFieldPage();
+    const parts = scanParts(r, "HSCAN");
+    page.cursor = parts.cursor;
+    for (let i = 0; i + 1 < parts.body.length; i += 2) {
+      const f = asString(parts.body[i], "HSCAN");
+      const v = asString(parts.body[i + 1], "HSCAN");
+      page.entries.push(new ScanField(f === null ? "" : f, v === null ? "" : v));
+    }
+    return page;
+  }
+
+  // Every field of a hash, each once: the cursor is followed to "0" and a
+  // field Redis hands back twice is counted once, with the latest value.
+  async hscanAll(key: string, options: CollectionScanOptions = {}): ScanField[] {
+    const index = new Map();
+    const out: ScanField[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.hscan(key, cursor, options);
+      for (let i = 0; i < page.entries.length; i++) {
+        const e = page.entries[i];
+        if (index.has(e.field)) {
+          const earlier: any = index.get(e.field);
+          earlier.value = e.value;
+        } else {
+          index.set(e.field, e);
+          out.push(e);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
+
+  // One page of an SSCAN: the members this page carried and the cursor to ask
+  // with next.
+  async sscan(key: string, cursor: string = "0", options: CollectionScanOptions = {}): ScanPage {
+    const r = await this.conn.call(collectionScanArgs("SSCAN", key, cursor, options) as Value[]);
+    const page = new ScanPage();
+    const parts = scanParts(r, "SSCAN");
+    page.cursor = parts.cursor;
+    for (let i = 0; i < parts.body.length; i++) {
+      const m = asString(parts.body[i], "SSCAN");
+      if (m !== null) page.keys.push(m);
+    }
+    return page;
+  }
+
+  // Every member of a set, each once.
+  async sscanAll(key: string, options: CollectionScanOptions = {}): string[] {
+    const seen = new Map();
+    const out: string[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.sscan(key, cursor, options);
+      for (let i = 0; i < page.keys.length; i++) {
+        const m = page.keys[i];
+        if (!seen.has(m)) {
+          seen.set(m, true);
+          out.push(m);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
+
+  // One page of a ZSCAN: the members with their scores that this page carried,
+  // and the cursor to ask with next.
+  async zscan(key: string, cursor: string = "0", options: CollectionScanOptions = {}): ScoredPage {
+    const r = await this.conn.call(collectionScanArgs("ZSCAN", key, cursor, options) as Value[]);
+    const page = new ScoredPage();
+    const parts = scanParts(r, "ZSCAN");
+    page.cursor = parts.cursor;
+    for (let i = 0; i + 1 < parts.body.length; i += 2) {
+      page.members.push(scoredMember(asString(parts.body[i], "ZSCAN"), asString(parts.body[i + 1], "ZSCAN")));
+    }
+    return page;
+  }
+
+  // Every member of a sorted set with its score, each once.
+  async zscanAll(key: string, options: CollectionScanOptions = {}): ScoredMember[] {
+    const index = new Map();
+    const out: ScoredMember[] = [];
+    let cursor = "0";
+    let first = true;
+    while (first || cursor !== "0") {
+      first = false;
+      const page = await this.zscan(key, cursor, options);
+      for (let i = 0; i < page.members.length; i++) {
+        const m = page.members[i];
+        if (index.has(m.member)) {
+          const earlier: any = index.get(m.member);
+          earlier.score = m.score;
+        } else {
+          index.set(m.member, m);
+          out.push(m);
+        }
+      }
+      cursor = page.cursor;
+    }
+    return out;
+  }
+}
+
+// The MATCH and COUNT options every collection scan shares.
+fn collectionScanArgs(command: string, key: string, cursor: string, options: CollectionScanOptions): any[] {
+  const args: any[] = [command, key, cursor];
+  if (options.match !== undefined) {
+    args.push("MATCH");
+    args.push(options.match);
+  }
+  if (options.count !== undefined) {
+    args.push("COUNT");
+    args.push(String(options.count));
+  }
+  return args;
+}
+
+// What a scan reply has in common across SCAN, HSCAN, SSCAN and ZSCAN: a
+// cursor and the items this page carried. A reply that carried no cursor is
+// the end ("0").
+export class ScanParts {
+  cursor: string = "0";
+  body: Reply[] = [];
+}
+
+fn scanParts(reply: Reply, command: string): ScanParts {
+  const items = asArray(reply, command);
+  const parts = new ScanParts();
+  if (items.length > 0) {
+    const next = asString(items[0], command);
+    parts.cursor = next === null ? "0" : next;
+  }
+  if (items.length > 1) parts.body = asArray(items[1], command);
+  return parts;
 }
 
 // A member and its score, the shape a sorted-set range with scores answers.

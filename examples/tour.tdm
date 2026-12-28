@@ -47,6 +47,12 @@ for (const e of await c.xrange("events", "-", "+")) {
 for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
   println("scanned", key);
 }
+for (const f of await c.hscanAll("ada", { count: 10 })) {
+  println("field", f.field, f.value);
+}
+for (const m of await c.zscanAll("scores", { count: 10 })) {
+  println("member", m.member, m.score);
+}
 
 // a pipeline: one round trip for a hundred writes
 const batch: any[][] = [];

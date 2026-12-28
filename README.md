@@ -114,6 +114,26 @@ for (const key of await c.scanAll({ match: "greet*", count: 100 })) {
 `scan(cursor, options)` answers one page (`cursor`, `keys`); `scanAll` follows
 the cursor until it is back to `"0"` and answers each key once.
 
+### scanning a collection
+
+```tandem
+for (const f of await c.hscanAll("ada", { count: 10 })) {
+  println("field", f.field, f.value);
+}
+for (const m of await c.zscanAll("scores", { count: 10 })) {
+  println("member", m.member, m.score);
+}
+```
+
+A hash, a set and a sorted set walk the same way the keyspace does, without
+reading the whole collection in one reply: `sscan(key, cursor, options)` answers
+a `ScanPage` (`cursor`, `keys`), `hscan` answers a `ScanFieldPage` (`cursor`,
+`entries` of `ScanField { field, value }`), and `zscan` answers a `ScoredPage`
+(`cursor`, `members` of `ScoredMember`). The options are `match` and `count`
+(these commands have no `TYPE`). The `hscanAll`, `sscanAll` and `zscanAll` walks
+follow the cursor to `"0"` and count an element Redis hands back twice once (a
+hash field or a member keeps the latest value).
+
 ### a pipeline
 
 ```tandem
@@ -325,7 +345,7 @@ survived it.
 | sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
-| scanning | `scan`, `scanAll` |
+| scanning | `scan`, `scanAll`, `hscan`, `hscanAll`, `sscan`, `sscanAll`, `zscan`, `zscanAll` |
 | transactions | `multi`, `watch`, `unwatch`, `tx.set`, `tx.get`, `tx.incr`, `tx.hset`, `tx.del`, `tx.add`, `tx.exec`, `tx.discard` |
 | pub/sub | `publish`, `subscribe`, `psubscribe`, `sub.unsubscribe`, `sub.psubscribe`, `sub.punsubscribe`, `sub.close` |
 | client-side caching | `cache`, `cache.get`, `cache.invalidate`, `cache.clear`, `cache.close` |
@@ -363,11 +383,12 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface (including blocking list pops and moves), SCAN, transactions,
-pub/sub (including pattern subscriptions), client-side caching, sentinel
-discovery and failover, cluster routing and redirects, connection and pool
-stats, RESP3 reply shapes, scripting, the package manifest (`package.tdm` and
-`loki.toon`), the examples and the integration cases.
+command surface (including blocking list pops and moves), SCAN and the
+collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub (including pattern
+subscriptions), client-side caching, sentinel discovery and failover, cluster
+routing and redirects, connection and pool stats, RESP3 reply shapes, scripting,
+the package manifest (`package.tdm` and `loki.toon`), the examples and the
+integration cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
