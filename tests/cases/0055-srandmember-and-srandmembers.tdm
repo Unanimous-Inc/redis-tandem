@@ -1,0 +1,44 @@
+// SRANDMEMBER without a count answers one member (or null on an empty set);
+// with a count it writes the count and answers the members it picked.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "SRANDMEMBER s", "the server read " + cmd.join(" "));
+  peer.send("$1\r\na\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SRANDMEMBER empty", "the server read " + cmd.join(" "));
+  peer.send("$-1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SRANDMEMBER s 3", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\na\r\n$1\r\nb\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "SRANDMEMBER s -5", "the server read " + cmd.join(" "));
+  peer.send("*5\r\n$1\r\na\r\n$1\r\na\r\n$1\r\nb\r\n$1\r\na\r\n$1\r\nb\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const one = await c.srandmember("s");
+assert(one === "a", "srandmember answered " + String(one));
+const none = await c.srandmember("empty");
+assert(none === null, "srandmember on an empty set answered " + String(none));
+const some = await c.srandmembers("s", 3);
+assert(some.length === 2 && some[0] === "a" && some[1] === "b", "srandmembers answered " + some.join(","));
+const repeated = await c.srandmembers("s", -5);
+assert(repeated.length === 5, "srandmembers with a negative count answered " + String(repeated.length) + " members");
+
+c.close();
+srv.close();
+await serving;
+println("0055-srandmember-and-srandmembers ok");
