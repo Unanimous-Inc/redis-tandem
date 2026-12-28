@@ -794,6 +794,55 @@ export class Client {
     return n === null ? 0 : n;
   }
 
+  // Members between two scores, highest score first.
+  async zrevrangebyscore(key: string, max: string, min: string, withScores: boolean = false): any[] {
+    const args: any[] = ["ZREVRANGEBYSCORE", key, max, min];
+    if (withScores) args.push("WITHSCORES");
+    const r = await this.conn.call(args as Value[]);
+    return scoredList(r, "ZREVRANGEBYSCORE", withScores);
+  }
+
+  // The scores of several members in one round trip, in the order asked, with
+  // null for a member that is not in the set.
+  async zmscore(key: string, members: Value[]): any[] {
+    const args: any[] = ["ZMSCORE", key];
+    for (let i = 0; i < members.length; i++) args.push(members[i]);
+    const r = await this.conn.call(args as Value[]);
+    const items = asArray(r, "ZMSCORE");
+    const out: any[] = [];
+    for (let i = 0; i < items.length; i++) out.push(asNumber(items[i], "ZMSCORE"));
+    return out;
+  }
+
+  // Pop the lowest-scoring members with their scores: one when no count is
+  // given, at most `count` otherwise, and an empty list on a missing set.
+  async zpopmin(key: string, count: number = 1): ScoredMember[] {
+    const r = await this.conn.call(["ZPOPMIN", key, String(count)] as Value[]);
+    return scoredList(r, "ZPOPMIN", true);
+  }
+
+  // Pop the highest-scoring members with their scores.
+  async zpopmax(key: string, count: number = 1): ScoredMember[] {
+    const r = await this.conn.call(["ZPOPMAX", key, String(count)] as Value[]);
+    return scoredList(r, "ZPOPMAX", true);
+  }
+
+  // Drop the members between two ranks (0 is the lowest score, -1 the highest);
+  // `zremrangebyrank(key, 0, -1)` clears the set. Answers how many went.
+  async zremrangebyrank(key: string, start: number, stop: number): number {
+    const r = await this.call(["ZREMRANGEBYRANK", key, String(start), String(stop)]);
+    const n = asNumber(r, "ZREMRANGEBYRANK");
+    return n === null ? 0 : n;
+  }
+
+  // Drop the members whose score falls between `min` and `max`, both inclusive
+  // unless parenthesised ("(1" excludes 1, as in zrangebyscore).
+  async zremrangebyscore(key: string, min: string, max: string): number {
+    const r = await this.call(["ZREMRANGEBYSCORE", key, min, max]);
+    const n = asNumber(r, "ZREMRANGEBYSCORE");
+    return n === null ? 0 : n;
+  }
+
   // ---- streams ------------------------------------------------------------
 
   // Append an entry to a stream. The id defaults to `*`, which lets the server

@@ -100,7 +100,20 @@ await c.zadd("scores", 20, "grace");
 for (const m of await c.zrange("scores", 0, -1, true)) {
   println(m.member, m.score);
 }
+println(await c.zmscore("scores", ["ada", "nobody"]));  // [10, null]
+for (const m of await c.zpopmax("scores")) {
+  println("popped", m.member, m.score);
+}
 ```
+
+`zmscore(key, members)` answers one score per member in the order asked, with
+`null` for a member that is not in the set, and `zrevrangebyscore(key, max,
+min, withScores?)` walks a score range highest score first. `zremrangebyrank(key,
+start, stop)` and `zremrangebyscore(key, min, max)` drop the members in that
+range (scores inclusive unless parenthesised, as in `zrangebyscore`) and answer
+how many went. `zpopmin(key, count?)` and `zpopmax(key, count?)` remove the
+lowest or the highest scoring members and answer them as `ScoredMember` values
+(`member`, `score`).
 
 ### a stream
 
@@ -365,7 +378,7 @@ survived it.
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim`, `lmove`, `blmove`, `lmpop`, `blmpop`, `blpop`, `brpop` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop`, `sinter`, `sunion`, `sdiff`, `sinterstore`, `sunionstore`, `sdiffstore`, `smismember`, `smove`, `srandmember`, `srandmembers` |
-| sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
+| sorted sets | `zadd`, `zrem`, `zscore`, `zmscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zrevrangebyscore`, `zcount`, `zremrangebyrank`, `zremrangebyscore`, `zpopmin`, `zpopmax` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
 | scanning | `scan`, `scanAll`, `hscan`, `hscanAll`, `sscan`, `sscanAll`, `zscan`, `zscanAll` |
@@ -406,7 +419,7 @@ negotiated.
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface (including the set algebra and blocking list pops and moves),
+command surface (including the set algebra, sorted-set trims and pops, and blocking list pops and moves),
 SCAN and the collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub
 (including pattern subscriptions), client-side caching, sentinel discovery and
 failover, cluster routing and redirects, connection and pool stats, RESP3 reply

@@ -1,0 +1,43 @@
+// ZPOPMIN and ZPOPMAX always send a count, read the flat RESP2 member/score
+// pairs into ScoredMember values, and answer an empty list on a missing set.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "ZPOPMIN zs 1", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$1\r\na\r\n$1\r\n1\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZPOPMAX zs 2", "the server read " + cmd.join(" "));
+  peer.send("*4\r\n$1\r\nc\r\n$3\r\n2.5\r\n$1\r\nb\r\n$1\r\n2\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "ZPOPMIN gone 1", "the server read " + cmd.join(" "));
+  peer.send("*0\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const lowest = await c.zpopmin("zs");
+assert(lowest.length === 1, "zpopmin answered " + String(lowest.length) + " members");
+assert(lowest[0].member === "a" && lowest[0].score === 1, "the popped member was " + lowest[0].member + " " + String(lowest[0].score));
+
+const highest = await c.zpopmax("zs", 2);
+assert(highest.length === 2, "zpopmax with a count answered " + String(highest.length) + " members");
+assert(highest[0].member === "c" && highest[0].score === 2.5, "the top member was " + highest[0].member + " " + String(highest[0].score));
+assert(highest[1].member === "b" && highest[1].score === 2, "the second member was " + highest[1].member + " " + String(highest[1].score));
+
+const empty = await c.zpopmin("gone");
+assert(empty.length === 0, "a missing set answered " + String(empty.length) + " members");
+
+c.close();
+srv.close();
+await serving;
+println("0057-zset-pops ok");
