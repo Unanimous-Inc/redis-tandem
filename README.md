@@ -352,6 +352,28 @@ println(await c.eval("return ARGV[1]", [], ["hi"]));   // hi
 Keys go in `KEYS` and arguments in `ARGV`; `evalsha(sha, keys, args)` runs a
 script the server already has, and `scriptLoad(script)` answers its sha.
 
+### the server
+
+```tandem
+const version = await c.info("server");
+println("redis", version.redis_version);
+println("keys", await c.dbsize());
+println("server time", (await c.time()).millis());
+println("maxmemory", (await c.configGet("maxmemory")).maxmemory);
+```
+
+`info(section?)` answers the fields of one INFO section (or of every section
+when none is named) as an object of field to text value, the `# Section`
+headers and blank lines skipped and a value keeping any colon it holds.
+`dbsize()` answers how many keys the selected database holds, and `time()`
+answers the server's clock as a `ServerTime` (`seconds` and `microseconds`
+since the epoch, and `millis()`). `configGet(pattern)` answers the server
+parameters matching a glob pattern as an object, and
+`configSet(parameter, value)` answers whether the server took the change.
+`flushdb(asynchronous?)` empties the selected database and
+`flushall(asynchronous?)` every database on the server; both answer `true` on
+`OK`, and `asynchronous` frees the keys on a background thread.
+
 ### errors
 
 ```tandem
