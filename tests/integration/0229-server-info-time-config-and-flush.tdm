@@ -1,0 +1,43 @@
+// The server surface against the real server: INFO with and without a
+// section, DBSIZE, TIME, CONFIG GET and SET (writing back the value that was
+// already there) and FLUSHDB on a database of its own, 15.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0229:");
+const k = p + "k";
+const c1 = await connect(redisUrl());
+await c1.del(k);
+
+const server = await c1.info("server");
+assert(server.redis_version !== undefined, "info server had no redis_version");
+assert(server.tcp_port !== undefined, "info server had no tcp_port");
+
+const all = await c1.info();
+assert(all.used_memory !== undefined, "info without a section had no used_memory");
+
+await c1.set(k, "v");
+const size = await c1.dbsize();
+assert(size >= 1, "dbsize answered " + String(size));
+
+const t = await c1.time();
+const diff = t.millis() - Date.now();
+assert(diff < 60000 && diff > -60000, "the server clock is off by " + String(diff) + " ms");
+
+const parameters = await c1.configGet("maxmemory");
+assert(parameters.maxmemory !== undefined, "configGet maxmemory had no maxmemory");
+assert(await c1.configSet("maxmemory", String(parameters.maxmemory)) === true, "configSet with the current maxmemory was refused");
+
+const other = await connect(redisUrl() + "/15");
+await other.set(k, "v");
+assert(await other.dbsize() >= 1, "database 15 held no key after the write");
+assert(await other.flushdb() === true, "flushdb did not answer OK");
+assert(await other.dbsize() === 0, "database 15 was not empty after flushdb");
+assert(await other.set(k, "v") === true, "database 15 refused a write after the flush");
+await other.del(k);
+other.close();
+
+await c1.del(k);
+c1.close();
+println("0229-server-info-time-config-and-flush ok");
