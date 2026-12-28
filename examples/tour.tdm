@@ -179,6 +179,13 @@ pool.close();
 // eval
 println(await c.eval("return ARGV[1]", [], ["hi"]));
 
+// the server: its version, how many keys are here, its clock and its settings
+const version = await c.info("server");
+println("redis", version.redis_version);
+println("keys", await c.dbsize());
+println("server time", (await c.time()).millis());
+println("maxmemory", (await c.configGet("maxmemory")).maxmemory);
+
 // errors
 await c.set("not-a-number", "hello");
 try {
