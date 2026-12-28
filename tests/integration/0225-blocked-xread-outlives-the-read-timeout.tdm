@@ -1,0 +1,39 @@
+// A blocked XREAD on a client with a short read timeout: the deadline covers
+// the BLOCK, so an entry another connection adds during the wait reaches the
+// blocked reader instead of raising a timeout.
+
+import { connect } from "../../src/main.tdm";
+import { redisUrl, prefix } from "../lib/redis.tdm";
+
+const p = prefix("0225:");
+const s = p + "st";
+const c = await connect(redisUrl());
+await c.del(s);
+await c.xadd(s, { f: "v" }, { id: "1-0" });
+
+// The reader's read timeout is 400 ms; the block is 1 second and the entry
+// arrives after 700 ms.
+const short = await connect(redisUrl(), 400);
+const streams: any = {};
+streams[s] = "1-0";
+const pusher = (async (): void => {
+  await delay(700);
+  await c.xadd(s, { f: "late" }, { id: "2-0" });
+})();
+const reads = await short.xread(streams, { block: 1000 });
+assert(reads.length === 1, "the blocked read answered " + String(reads.length) + " streams");
+assert(reads[0].entries.length === 1 && reads[0].entries[0].id === "2-0", "the blocked read carried " + reads[0].entries[0].id + " entries");
+assert(reads[0].entries[0].fields.f === "late", "the blocked read saw " + String(reads[0].entries[0].fields.f));
+await pusher;
+assert(short.connection().timeout === 400, "the read timeout after the block was " + String(short.connection().timeout));
+
+// A block that times out answers an empty list, not an error.
+const streams2: any = {};
+streams2[s] = "2-0";
+const none = await short.xread(streams2, { block: 500 });
+assert(none.length === 0, "a timed-out block answered " + String(none.length) + " streams");
+
+await c.del(s);
+short.close();
+c.close();
+println("0225-blocked-xread-outlives-the-read-timeout ok");
