@@ -161,6 +161,24 @@ export class Client {
     return await this.conn.pipeline(commands as Value[][]);
   }
 
+  // A blocking command waits on the server longer than the connection's read
+  // timeout by default: the read deadline is extended to cover the server-side
+  // block plus a second of slack, then restored. A block of zero waits forever
+  // and so does the read.
+  private async blockingCall(args: any[], blockMs: number): Reply {
+    const conn = this.conn;
+    const saved = conn.timeout;
+    if (saved > 0) {
+      const deadline = blockMs === 0 ? 0 : blockMs + 1000;
+      if (deadline === 0 || saved < deadline) conn.timeout = deadline;
+    }
+    try {
+      return await conn.call(args as Value[]);
+    } finally {
+      conn.timeout = saved;
+    }
+  }
+
   // ---- server -------------------------------------------------------------
 
   async ping(): string {
