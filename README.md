@@ -445,7 +445,7 @@ The client is in the tree: the RESP codec, the connection, the pool, the
 command surface (including the set algebra, sorted-set trims and pops, and blocking list pops and moves),
 SCAN and the collection scans (HSCAN, SSCAN, ZSCAN), transactions, pub/sub
 (including pattern subscriptions), client-side caching, sentinel discovery and
-failover, cluster routing and redirects, connection and pool stats, RESP3 reply
+failover, cluster routing and redirects, connection and pool stats, the server surface (INFO, TIME, DBSIZE, CONFIG, FLUSHDB and FLUSHALL), RESP3 reply
 shapes, scripting, the package manifest (`package.tdm` and `loki.toon`), the
 examples and the integration cases.
 `./tests/run.sh` runs the cases that need no server;
