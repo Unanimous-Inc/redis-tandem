@@ -19,6 +19,7 @@ import {
   BOOLEAN,
   BIGNUM,
   VERBATIM,
+  PUSH,
   BLOBERROR } from "./resp.tdm";
 import { utf8Decode } from "./values.tdm";
 
@@ -65,10 +66,12 @@ export fn asBoolean(reply: Reply, command: string = ""): boolean {
   throw new RedisProtocolError("a " + reply.kind + " reply is not a yes or no", command);
 }
 
+// A list reply: an array, a set, or a RESP3 push (a subscription's message is
+// a push on a protocol=3 connection, and it carries the same items).
 export fn asArray(reply: Reply, command: string = ""): Reply[] {
   if (reply.isError()) throw replyError(reply.text, command);
   if (reply.kind === NULL) return [];
-  if (reply.kind === ARRAY || reply.kind === SET) return reply.items;
+  if (reply.kind === ARRAY || reply.kind === SET || reply.kind === PUSH) return reply.items;
   throw new RedisProtocolError("a " + reply.kind + " reply is not a list", command);
 }
 

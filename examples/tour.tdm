@@ -73,6 +73,24 @@ await c.publish("news", "hello");
 await delay(50);
 sub.close();
 
+// pub/sub on a RESP3 connection: messages arrive as pushes
+const c3 = await connect(url + "?protocol=3");
+const sub3 = await c3.subscribe(["news3"], (channel: string, message: string): void => {
+  println(channel, message);
+});
+await c3.publish("news3", "hello3");
+await delay(50);
+sub3.close();
+c3.close();
+
+// pattern subscription: a pattern matches a channel
+const psub = await c.psubscribe(["news.*"], (pattern: string, channel: string, message: string): void => {
+  println(pattern, channel, message);
+});
+await c.publish("news.one", "hello pattern");
+await delay(50);
+psub.close();
+
 // sentinel: discover the primary from a sentinel set
 const sentinelPort = os.getenv("REDIS_SENTINEL_PORT");
 if (sentinelPort !== undefined && sentinelPort !== "") {

@@ -1,0 +1,53 @@
+// A subscription on a RESP3 connection reads pushes: the confirmation, the
+// message and the unsubscribe confirmation all arrive as pushes, and the
+// subscription keeps delivering after the unsubscribe confirmation.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  // The client's own connection is accepted first; the subscription opens a
+  // second one of its own, and both negotiate RESP3.
+  const main = await srv.accept();
+  const helloMain = main.command();
+  assert(helloMain[0] === "HELLO" && helloMain[1] === "3", "the client handshake read " + helloMain.join(" "));
+  main.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  const peer = await srv.accept();
+  const hello = peer.command();
+  assert(hello[0] === "HELLO" && hello[1] === "3", "the subscription handshake read " + hello.join(" "));
+  peer.send("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+
+  const cmd = peer.command();
+  assert(cmd[0] === "SUBSCRIBE" && cmd[1] === "news", "the server read " + cmd.join(" "));
+  peer.send(">3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
+  peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$3\r\none\r\n");
+
+  const unsub = peer.command();
+  assert(unsub[0] === "UNSUBSCRIBE" && unsub[1] === "news", "the server read " + unsub.join(" "));
+  peer.send(">3\r\n$11\r\nunsubscribe\r\n$4\r\nnews\r\n:0\r\n");
+  peer.send(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$3\r\ntwo\r\n");
+  await delay(100);
+  peer.close();
+  main.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port) + "?protocol=3", 2000);
+const seen: string[] = [];
+const sub = await c.subscribe(["news"], (channel: string, message: string): void => {
+  seen.push(channel + "=" + message);
+});
+await delay(100);
+sub.unsubscribe(["news"]);
+await delay(200);
+assert(seen.length === 2, "the subscriber saw " + seen.length + " messages: " + seen.join(","));
+assert(seen[0] === "news=one", "the first message was " + seen[0]);
+assert(seen[1] === "news=two", "the message after the unsubscribe confirmation was " + seen[1]);
+assert(sub.delivered === 2, "the subscription counted " + sub.delivered);
+sub.close();
+c.close();
+srv.close();
+await serving;
+println("0036-resp3-subscription-delivers-pushes ok");

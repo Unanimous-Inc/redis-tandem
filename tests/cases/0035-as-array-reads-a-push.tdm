@@ -1,0 +1,31 @@
+// A RESP3 push carries a list of items: asArray and asStrings read it the way
+// they read an array, and a map is still not a list.
+
+import { Parser, Reply, asArray, asStrings, asString, RedisProtocolError } from "../../src/main.tdm";
+import { utf8Encode } from "../../src/values.tdm";
+
+fn parseOne(text: string): Reply {
+  const p = new Parser();
+  p.feed(utf8Encode(text));
+  return p.parse();
+}
+
+const push = parseOne(">3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
+const items = asArray(push, "SUBSCRIBE");
+assert(items.length === 3, "asArray read " + String(items.length) + " items from a push");
+assert(asString(items[0]) === "message", "the first item was " + String(asString(items[0])));
+assert(asString(items[1]) === "news", "the second item was " + String(asString(items[1])));
+assert(asString(items[2]) === "hello", "the third item was " + String(asString(items[2])));
+
+const words = asStrings(push, "SUBSCRIBE");
+assert(words.length === 3 && words[0] === "message" && words[1] === "news" && words[2] === "hello", "asStrings read " + words.join(","));
+
+const map = parseOne("%1\r\n$6\r\nserver\r\n$5\r\nredis\r\n");
+let refused = false;
+try {
+  asArray(map, "INFO");
+} catch (e) {
+  refused = e is RedisProtocolError;
+}
+assert(refused, "asArray accepted a map reply");
+println("0035-as-array-reads-a-push ok");
