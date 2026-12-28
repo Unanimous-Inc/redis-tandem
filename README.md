@@ -378,7 +378,7 @@ survived it.
 | hashes | `hset`, `hsetmap`, `hget`, `hmget`, `hgetall`, `hdel`, `hexists`, `hincrby`, `hkeys`, `hvals`, `hlen` |
 | lists | `lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`, `lindex`, `lset`, `lrem`, `ltrim`, `lmove`, `blmove`, `lmpop`, `blmpop`, `blpop`, `brpop` |
 | sets | `sadd`, `srem`, `smembers`, `sismember`, `scard`, `spop`, `sinter`, `sunion`, `sdiff`, `sinterstore`, `sunionstore`, `sdiffstore`, `smismember`, `smove`, `srandmember`, `srandmembers` |
-| sorted sets | `zadd`, `zrem`, `zscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zcount` |
+| sorted sets | `zadd`, `zrem`, `zscore`, `zmscore`, `zcard`, `zrank`, `zrevrank`, `zincrby`, `zrange`, `zrevrange`, `zrangebyscore`, `zrevrangebyscore`, `zcount`, `zremrangebyrank`, `zremrangebyscore`, `zpopmin`, `zpopmax` |
 | streams | `xadd`, `xlen`, `xrange`, `xrevrange`, `xread`, `xdel`, `xtrim` |
 | consumer groups | `xgroupCreate`, `xgroupDestroy`, `xgroupCreateConsumer`, `xgroupDelConsumer`, `xreadgroup`, `xack`, `xpending`, `xpendingRange`, `xclaim` |
 | scanning | `scan`, `scanAll`, `hscan`, `hscanAll`, `sscan`, `sscanAll`, `zscan`, `zscanAll` |
