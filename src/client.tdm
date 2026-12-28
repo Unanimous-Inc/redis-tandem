@@ -12,7 +12,7 @@
 //     c.close();
 
 import { Connection, ConnectionStats, ConnectOptions, connect as connectConnection } from "./conn.tdm";
-import { Reply, NULL, PUSH } from "./resp.tdm";
+import { Reply, NULL, ARRAY, MAP, PUSH } from "./resp.tdm";
 import { RedisError, RedisReplyError, replyError } from "./errors.tdm";
 import { utf8Decode } from "./values.tdm";
 import { parseUrl } from "./url.tdm";
@@ -1117,12 +1117,24 @@ fn scoredList(reply: Reply, command: string, withScores: boolean): any[] {
     for (let i = 0; i < items.length; i++) out.push(asString(items[i], command));
     return out;
   }
+  // RESP3 sends one [member, score] pair per member; RESP2 sends them flat.
+  if (items.length > 0 && items[0].kind === ARRAY) {
+    for (let i = 0; i < items.length; i++) {
+      const pair = asArray(items[i], command);
+      const m = pair.length > 0 ? asString(pair[0], command) : null;
+      const s = pair.length > 1 ? asString(pair[1], command) : null;
+      out.push(scoredMember(m, s));
+    }
+    return out;
+  }
   for (let i = 0; i + 1 < items.length; i += 2) {
-    const m = asString(items[i], command);
-    const s = asString(items[i + 1], command);
-    out.push(new ScoredMember(m === null ? "" : m, s === null ? 0 : Number(s)));
+    out.push(scoredMember(asString(items[i], command), asString(items[i + 1], command)));
   }
   return out;
+}
+
+fn scoredMember(member: string | null, score: string | null): ScoredMember {
+  return new ScoredMember(member === null ? "" : member, score === null ? 0 : Number(score));
 }
 
 // One entry of a stream: its id and the field/value pairs it carries.
@@ -1190,8 +1202,18 @@ fn streamEntries(reply: Reply, command: string): StreamEntry[] {
 
 fn streamReads(reply: Reply, command: string): StreamRead[] {
   if (reply.kind === NULL) return [];
-  const items = asArray(reply, command);
   const out: StreamRead[] = [];
+  // RESP3 sends a map of stream name to entries, flattened as key, value pairs;
+  // RESP2 sends one [stream, entries] pair per stream.
+  if (reply.kind === MAP) {
+    for (let i = 0; i + 1 < reply.items.length; i += 2) {
+      const stream = asString(reply.items[i], command);
+      const entries = streamEntries(reply.items[i + 1], command);
+      out.push(new StreamRead(stream === null ? "" : stream, entries));
+    }
+    return out;
+  }
+  const items = asArray(reply, command);
   for (let i = 0; i < items.length; i++) {
     const pair = asArray(items[i], command);
     const stream = pair.length > 0 ? asString(pair[0], command) : null;
