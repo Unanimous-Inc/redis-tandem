@@ -557,6 +557,33 @@ export class Client {
     return asString(await this.blockingCall(args, blockMs(timeout)), "BLMOVE");
   }
 
+  // LMPOP: pop up to `count` elements from the first of `keys` that has any,
+  // from the "LEFT" or "RIGHT" end. Answers the key and the values popped, or
+  // null when every key is empty.
+  async lmpop(keys: string[], direction: string = "LEFT", count: number = -1): ListPop | null {
+    const args: any[] = ["LMPOP", String(keys.length)];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    args.push(direction);
+    if (count > 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    return listPop(await this.conn.call(args as Value[]), "LMPOP");
+  }
+
+  // BLMPOP: the same, waiting `timeout` seconds for one of `keys` to have an
+  // element (0 waits forever). Answers null when the wait ran out.
+  async blmpop(keys: string[], direction: string = "LEFT", timeout: number = 0, count: number = -1): ListPop | null {
+    const args: any[] = ["BLMPOP", String(timeout), String(keys.length)];
+    for (let i = 0; i < keys.length; i++) args.push(keys[i]);
+    args.push(direction);
+    if (count > 0) {
+      args.push("COUNT");
+      args.push(String(count));
+    }
+    return listPop(await this.blockingCall(args, blockMs(timeout)), "BLMPOP");
+  }
+
   // ---- sets ---------------------------------------------------------------
 
   async sadd(key: string, ...members: Value[]): number {
