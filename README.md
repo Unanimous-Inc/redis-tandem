@@ -329,13 +329,25 @@ before handing it out again, and replaces a connection the server closed. A
 command cut in flight raises `RedisConnectionError` to the caller and is never
 retried behind its back.
 
+### RESP3
+
+A URL with `?protocol=3` sends `HELLO 3` and reads the RESP3 reply shapes:
+`HGETALL` is a map, `SMEMBERS` is a set, a sorted-set range with scores is one
+`[member, score]` pair per member, `XREAD` and `XREADGROUP` answer a map of
+stream to entries, subscription messages and invalidations are pushes, and
+`ZSCORE` is a double. Every method answers the same values on either protocol,
+so `zrange(key, 0, -1, true)`, `xread(...)` and `xreadgroup(...)` return
+`ScoredMember` and `StreamRead` values whichever protocol the connection
+negotiated.
+
 ## Status
 
 The client is in the tree: the RESP codec, the connection, the pool, the
-command surface, SCAN, transactions, pub/sub, client-side caching, sentinel
-discovery and failover, cluster routing and redirects, connection and pool
-stats, scripting, the package manifest (`package.tdm` and `loki.toon`), the
-examples and the integration cases.
+command surface, SCAN, transactions, pub/sub (including pattern subscriptions),
+client-side caching, sentinel discovery and failover, cluster routing and
+redirects, connection and pool stats, RESP3 reply shapes, scripting, the package
+manifest (`package.tdm` and `loki.toon`), the examples and the integration
+cases.
 `./tests/run.sh` runs the cases that need no server;
 `REDIS_HOST=127.0.0.1 ./tests/run.sh integration` runs the ones that need a
 live Redis.
