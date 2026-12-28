@@ -670,6 +670,26 @@ export class Client {
     return asStrings(r, "SDIFF");
   }
 
+  // SINTERSTORE, SUNIONSTORE and SDIFFSTORE: the same three results stored
+  // into `destination` (replacing what was there), answering the size.
+  async sinterstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SINTERSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SINTERSTORE");
+    return n === null ? 0 : n;
+  }
+
+  async sunionstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SUNIONSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SUNIONSTORE");
+    return n === null ? 0 : n;
+  }
+
+  async sdiffstore(destination: string, keys: string[]): number {
+    const r = await this.conn.call(setKeys("SDIFFSTORE", destination, keys) as Value[]);
+    const n = asNumber(r, "SDIFFSTORE");
+    return n === null ? 0 : n;
+  }
+
   // ---- sorted sets --------------------------------------------------------
 
   async zadd(key: string, score: number, member: Value): boolean {
