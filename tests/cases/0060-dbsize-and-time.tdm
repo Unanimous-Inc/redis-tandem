@@ -1,0 +1,36 @@
+// DBSIZE answers the key count as a number and TIME answers the server clock
+// as a ServerTime: whole seconds since the epoch and the microseconds inside
+// that second, both sent as text.
+
+import { connect } from "../../src/main.tdm";
+import { FakeServer } from "../lib/fake.tdm";
+
+const srv = new FakeServer();
+
+const serving = (async (): void => {
+  const peer = await srv.accept();
+  let cmd = peer.command();
+  assert(cmd.join(" ") === "DBSIZE", "the server read " + cmd.join(" "));
+  peer.send(":7\r\n");
+
+  cmd = peer.command();
+  assert(cmd.join(" ") === "TIME", "the server read " + cmd.join(" "));
+  peer.send("*2\r\n$10\r\n1772012345\r\n$6\r\n123456\r\n");
+
+  peer.close();
+})();
+
+const c = await connect("redis://127.0.0.1:" + String(srv.port), 2000);
+
+const keys = await c.dbsize();
+assert(keys === 7, "dbsize answered " + String(keys));
+
+const t = await c.time();
+assert(t.seconds === 1772012345, "the seconds were " + String(t.seconds));
+assert(t.microseconds === 123456, "the microseconds were " + String(t.microseconds));
+assert(t.millis() === 1772012345123, "the milliseconds were " + String(t.millis()));
+
+c.close();
+srv.close();
+await serving;
+println("0060-dbsize-and-time ok");
