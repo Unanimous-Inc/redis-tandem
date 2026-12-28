@@ -69,6 +69,29 @@ const pop = await c.blpop(["queue", "queue:backup"], 1);
 if (pop !== null) println(pop.key, pop.values[0]);
 ```
 
+### sets: algebra and membership
+
+```tandem
+await c.sadd("tour:set:a", "x", "y");
+await c.sadd("tour:set:b", "y", "z");
+println((await c.sinter(["tour:set:a", "tour:set:b"])).join(","));
+println((await c.sunion(["tour:set:a", "tour:set:b"])).join(","));
+println((await c.sdiff(["tour:set:a", "tour:set:b"])).join(","));
+println(await c.sismember("tour:set:a", "x"));
+await c.smove("tour:set:a", "tour:set:b", "x");
+println(await c.srandmember("tour:set:b"));
+```
+
+`sinter(keys)`, `sunion(keys)` and `sdiff(keys)` answer the members of the
+intersection, the union, or the first set minus the rest;
+`sinterstore(destination, keys)`, `sunionstore(...)` and `sdiffstore(...)` store
+that result into `destination` (replacing what was there) and answer its size.
+`smismember(key, members)` answers `true` or `false` for each member in order,
+`smove(source, destination, member)` moves one member and answers whether it
+moved, `srandmember(key)` answers one random member (or `null` on an empty
+set), and `srandmembers(key, count)` answers up to `count` of them (a positive
+count distinct, a negative one may repeat).
+
 ### a sorted set
 
 ```tandem
