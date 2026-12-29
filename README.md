@@ -477,7 +477,7 @@ targets[2]:
     roots[1]: src
   - name: tests
     kind: test
-    sources[31]: tests/cases/0001-resp-parses-every-type.tdm,...
+    sources[61]: tests/cases/0001-resp-parses-every-type.tdm,...
     roots[2]: src,tests
 scripts[1]:
   - name: cases
